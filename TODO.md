@@ -34,9 +34,8 @@
 
 - [x] Per-stage token usage and latency tracking wired into run artifacts.
 - [x] Leakage controls: fact-check-domain blocklist (`--block-fact-checkers`, `--blocked-domain`) and per-claim evidence date cutoff (`--claim-date-field`; Brave freshness cap + post-hoc source filter; raw findings kept in artifacts for the leakage audit).
-- [x] Closed-world mode: `knowledge_store` search provider (BM25-lite over per-claim AVeriTeC stores, `--knowledge-store-dir`).
+- [x] Closed-world mode: `knowledge_store` search provider (removed in the 2026-12 lean-down; never validated end-to-end, preserved in git history at `74f02d2`).
 - [x] AVeriTeC eval CLI: accuracy/macro-F1/per-label/confusion/FP-rates + Ev2R QA-recall with configurable judge (`--ev2r`, threshold note: 0.5 local FEVER-8 parity vs 0.44 on the permanent HF leaderboard).
-- [ ] Download AVeriTeC dev knowledge stores and validate the knowledge_store provider end-to-end.
 - [x] Leakage audit script over persisted artifacts (fact-check-domain hit rates, post-claim-date evidence rates, leaked-vs-clean accuracy split) — `python -m facticli.artifacts_audit` (2026-09).
 - [x] No-harness single-agent baseline mode (same model + web tool + token budget, single prompt) — `--strategy single_agent` (2026-09).
 - [ ] Submit final config to the permanent HF leaderboard (https://huggingface.co/spaces/fever/AVeriTeC).
@@ -153,7 +152,7 @@ was read by research agents and the individual harness citations were not re-ver
       model with `<strong>` markup; an unparseable claim date silently disabled the evidence cutoff.
 
 ### Measured (gpt-5.6-terra, first 10 claims of `dev_20.json`, Brave, fact-checkers blocked, claim-date cutoff)
-Single runs per arm unless stated, so a difference of one or two claims is noise.
+Single runs per configuration unless stated, so a difference of one or two claims is noise.
 - Old code 9/10 correct at 90.5k tokens per claim. This code 8/10 at 98.3k, agreeing with old on 9 of
   10 claims. The one difference (claim 18, gold `Conflicting Evidence/Cherrypicking`, a deadline
   rule that holds in some states stated as universal) is judge sampling, not a regression. Research
@@ -280,10 +279,10 @@ baselines, Codex, pi, Gemini CLI):
 ### Measured (AVerImaTeC dev pilot, `data/averimatec/pilot_20.json`)
 Built by `scripts/fetch_averimatec.py` (not in the repository). 20 label-stratified dev claims (9 Refuted, 6 NEE, 4 Supported, 1 Conflicting; all non-Refuted dev
 claims plus every 15th Refuted), gpt-6.1-terra, Exa, default tier (flex was unavailable), max 4
-checks, budget 8, fact-checkers blocked, claim-date cutoff, two runs per arm
+checks, budget 8, fact-checkers blocked, claim-date cutoff, two runs per configuration
 (`experiments/2026-11-25_images/run.sh`):
 
-| Arm | Correct, run 1 / run 2 | Agreement | Tokens per claim | Time per claim | Searches / image searches per claim |
+| Configuration | Correct, run 1 / run 2 | Agreement | Tokens per claim | Time per claim | Searches / image searches per claim |
 | --- | --- | --- | --- | --- | --- |
 | Text only (images withheld) | 8 / 9 | 0.95 | 53k | 74 s | 9.8 / 0 |
 | Images | 9 / 10 | 0.85 | 121k | 90 s | 18.4 / 0 |
@@ -318,15 +317,14 @@ checks, budget 8, fact-checkers blocked, claim-date cutoff, two runs per arm
 - [x] Reverse image search on by default when a claim image has a public URL (measured gain above);
   `--no-reverse-image-search` opts out. Missing keys then exit 2 instead of silently skipping it.
 
+## Single-agent baseline vs pipeline (2026-12-07) & Lean-down (2026-12-12)
+
+Held-out 40-claim AVeriTeC comparison (`gpt-6.2-sol` and `gemini-4-neon`, Exa search, fact-checkers blocked, claim-date cutoff; full table and future research pointers in `experiments/README.md`):
+- The `plan -> research -> judge` pipeline currently loses to the single-agent RAG baseline on `gpt-6.2-sol` (20/40 vs 25/40) and trails slightly on `gemini-4-neon` (26/40 vs 28/40) at ~2.6x tokens and ~1.6-2x wall time.
+- Stating AVeriTeC label conventions lifted macro-F1 on both models (`0.454 -> 0.548` on sol, `0.487 -> 0.525` on Neon); 36/40 claims are solved by at least one configuration, pointing to label-boundary calibration and avoiding unnecessary claim splitting as the main levers to beat the baseline.
+- Lean-down: gitignored raw experiment directories (leaving `experiments/README.md`), removed broken notebooks, stale submission dumps, redundant wrapper script, unmeasured `knowledge_store` provider, and standalone `cli_validators.py`; raised default research timeout to 600 s so slow reasoning models work without patching.
+
 ## Testing operations
 
 - [x] Add opt-in live smoke test guarded by environment flags.
 - [x] Add a routine runner script for compile + test flow with optional live smoke execution.
-
-## Architecture refactor (completed)
-
-- [x] Introduce provider strategy interfaces (`Planner`, `Researcher`, `Judge`) and concrete adapters.
-- [x] Introduce explicit stage objects (`PlanStage`, `ResearchStage`, `ReviewStage`, `JudgeStage`, `ClaimExtractionStage`).
-- [x] Split code into layered runtime modules (`core`, `application`, `adapters`) while keeping CLI-compatible facades.
-- [x] Add first-class run artifacts model and repository wired through the fact-check service and JSON output.
-- [x] Consolidate OpenAI/Gemini execution into one OpenAI-compatible adapter path with profile-based key/base-url switching.

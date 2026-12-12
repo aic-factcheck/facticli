@@ -190,7 +190,7 @@ python3 -m facticli.averitec_submission --input data/averimatec/pilot_20.json --
 ### Limits and failures
 
 - **Turn limit.** A research run that reaches its turn limit gets one more model call with tools disabled and answers from what it has. The finding is kept and marked `cut short at the turn limit`.
-- **Search cap.** `--tool-call-budget` (default 8) is the number of searches a researcher is told to plan for per check. The brave, exa, and knowledge_store tools refuse calls beyond twice that number with a notice to answer, and the finding is marked `cut short at the search cap`. Hosted OpenAI search runs inside the provider and cannot be capped.
+- **Search cap.** `--tool-call-budget` (default 8) is the number of searches a researcher is told to plan for per check. The brave and exa tools refuse calls beyond twice that number with a notice to answer, and the finding is marked `cut short at the search cap`. Hosted OpenAI search runs inside the provider and cannot be capped.
 - **Fatal errors.** A rejected API key (the model's or Brave's), an exhausted quota, or an unknown model fails every later request the same way. The run stops with the error instead of judging the claim on no evidence.
 - **Retries.** The OpenAI client retries a request that hit a transient error (429, 5xx, timeout, dropped connection) up to `--model-retries` times (default 3), honouring `Retry-After`. A research check that still fails is run once more; if that fails too it becomes a `failed` finding, which the judge treats as a missing observation.
 - **Usage.** `--show-usage` counts every model attempt, including runs that failed, timed out, or were wrapped up, and shows cache-write tokens.
@@ -204,7 +204,7 @@ facticli skills
 Generate an Averitec submission file from Averitec-formatted input claims:
 
 ```bash
-python3 scripts/run_averitec_submission.py \
+python3 -m facticli.averitec_submission \
   --input data/averitec/dev.json \
   --output data/averitec/submission_generated.json \
   --search-provider openai
@@ -269,7 +269,7 @@ Claims
 
 A small branded web app exposes the claim-extraction workflow with a CEDMO
 look-and-feel. It serves a single page plus a JSON `POST /api/extract`
-endpoint, backed by the same `ClaimExtractionService` as the CLI.
+endpoint, backed by the same `ClaimExtractor` as the CLI.
 
 Install the optional web extra and launch the server:
 
@@ -369,9 +369,8 @@ facticli skills [--show NAME]
 
 Validation notes:
 - `--max-checks`, `--parallel`, `--max-claims`, and `--tool-call-budget` must be integers `>= 1`; `--model-retries` must be `>= 0`.
-- `--search-results` must be an integer in `1..20`; it is the result count the brave, exa, and knowledge_store tools use when the model does not ask for one.
+- `--search-results` must be an integer in `1..20`; it is the result count the brave and exa tools use when the model does not ask for one.
 - `--search-cache-dir` needs `--search-provider brave` or `exa`.
-- The `knowledge_store` provider needs a store directory and claim ids, so only the AVeriTeC runner offers it (`--knowledge-store-dir`); `check` refuses it, also when it comes from `FACTICLI_SEARCH_PROVIDER`.
 - `--stage-model` / `--stage-effort` take `STAGE=VALUE` with stages `plan`, `research`, `judge`, `extract_claims`; efforts are `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (the provider decides which a model accepts).
 - For `extract-claims`, provide either positional `text` or `--from-file`, but not both; with `--image`, the text may be left out.
 - `--image` takes a local file or an http(s) URL; an image that is missing, over 20 MB, or not JPEG, PNG, WebP, or GIF exits with code 2 before any model call.
@@ -424,7 +423,7 @@ flowchart TD
   pnorm --> fan["One task per check<br/>at most 4 at once [--parallel]"]
 
   subgraph RES["2. Research, for each check"]
-    fan --> attempt["Attempt [up to 2, 120 s each; 600 s on flex]<br/>with a fresh retrieval journal"]
+    fan --> attempt["Attempt [up to 2, 600 s each]<br/>with a fresh retrieval journal"]
     attempt --> rmodel["Researcher model<br/>payload: reference date, claim, check, criteria,<br/>search budget [8], cutoff and blocklist"]
     rmodel <-->|"tool calls"| tool["Search tool<br/>brave / exa: date cutoff sent, blocked domains dropped,<br/>results and text recorded in the journal,<br/>refused past the cap [16], optional record/replay cache<br/>openai hosted [default]: consulted URLs recorded<br/>reverse image search [on for images with a public URL]: Lens matches,<br/>dated through Exa, undated or later pages dropped under a cutoff"]
     rmodel -->|"turn limit [10]"| wrap["Wrap-up: one call with tools off,<br/>answer from what was found"]
@@ -482,8 +481,8 @@ src/facticli/
     constraints.py     # retrieval constraints (blocklist, claim-date cutoff)
     images.py          # claim images: loading, format check, per-run image context
   cli.py               # command-line interface
-  check_options.py     # flags, env checks, and runtime config shared by `check` and the AVeriTeC runner
-  brave_search.py, exa_search.py, knowledge_store.py  # search tools (bounded output, journaled, capped)
+  check_options.py     # flags, validators, env checks, and runtime config shared by `check` and the AVeriTeC runner
+  brave_search.py, exa_search.py  # search tools (bounded output, journaled, capped)
   reverse_image_search.py  # Lens matches for a claim image, dated through Exa, same controls as search
   skills.py            # skill registry + frontmatter-aware prompt loading
   artifacts_audit.py   # leakage / robustness / evidence-ablation audit over persisted runs
@@ -493,21 +492,7 @@ src/facticli/
     plan.md  research.md  judge.md  extract_claims.md
 ```
 
-## 📓 Demo notebooks
-
-Interactive demos live in `/Users/bertik/PhD/facticli/notebooks`:
-
-- `01_planner_subroutine_demo.ipynb`
-- `02_research_subroutine_demo.ipynb`
-- `03_judge_subroutine_demo.ipynb`
-- `04_full_checker_demo.ipynb`
-- `05_claim_extraction_demo.ipynb`
-- `06_averitec_submission_workflow.ipynb`
-
-Each notebook includes:
-- auto-reload setup (`%load_ext autoreload`, `%autoreload 2`),
-- emoji-based headings for quick navigation,
-- multiple example claims as commented-out variable redefinitions.
+Benchmark measurements and research pointers are summarized in [experiments/README.md](experiments/README.md) (raw runs under `experiments/` are gitignored).
 
 ## ✅ Testing
 
@@ -535,8 +520,10 @@ Notes:
 
 ## 🤖 GitHub automation
 
-This repo includes two GitHub Actions workflows:
+This repo includes four GitHub Actions workflows:
 - `.github/workflows/ci.yml`: runs on every push and pull request (compile + CLI checks + unit tests).
+- `.github/workflows/deploy-api.yml`: builds and deploys the claim-extractor API container (`facticli.web`) on changes to `src/facticli/`, `Dockerfile`, or `deploy/k8s/`.
+- `.github/workflows/pages.yml`: publishes `pages/index.html` to GitHub Pages (redirecting the legacy URL to the hosted extractor).
 - `.github/workflows/live-smoke.yml`: one real `facticli check` against the OpenAI API, started by hand from the Actions tab (`Run workflow`). It has no schedule, so it spends nothing unless someone runs it.
 
 To use live smoke in GitHub:
@@ -546,8 +533,8 @@ To use live smoke in GitHub:
 
 ## 🤝 Contributor guide
 
-- Project contributor/agent guidance lives in `/Users/bertik/PhD/facticli/AGENTS.md`.
-- `/Users/bertik/PhD/facticli/CLAUDE.md` is a symlink to the same file.
+- Project contributor/agent guidance lives in `AGENTS.md`.
+- `CLAUDE.md` is a symlink to the same file.
 
 ## 📝 Notes
 

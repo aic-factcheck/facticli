@@ -96,16 +96,15 @@ citation URL health pass, TOML config profiles, and the core/application/adapter
   retrieval journal (`retrieval.py`), provenance check (`grounding.py`), record/replay cache
   (`search_cache.py`), claim images (`images.py`: `ClaimImage`, loading, per-run ContextVar)
 - `src/facticli/cli.py`: CLI parser and command handlers
-- `src/facticli/check_options.py`: fact-check flags, environment checks, and runtime config shared by
-  `facticli check` and the AVeriTeC runner (add a run flag there once, not to each runner)
+- `src/facticli/check_options.py`: fact-check flags, argument validators, environment checks, and
+  runtime config shared by `facticli check` and the AVeriTeC runner (add a run flag there once, not
+  to each runner)
 - `src/facticli/averitec_submission.py`: AVeriTeC submission generation entrypoint
 - `src/facticli/averitec_eval.py`, `src/facticli/eval/*`: scorer (label metrics, Ev2R, consistency)
 - `src/facticli/artifacts_audit.py`: leakage / robustness / evidence-ablation audit over run artifacts
-- `src/facticli/brave_search.py`, `src/facticli/exa_search.py`, `src/facticli/knowledge_store.py`:
-  search tools (bounded output, journaled, capped; Brave and Exa responses optionally recorded and
-  replayed)
+- `src/facticli/brave_search.py`, `src/facticli/exa_search.py`: search tools (bounded output,
+  journaled, capped; responses optionally recorded and replayed)
 - `src/facticli/reverse_image_search.py`: reverse image search tool (Lens via Serper, Exa dating)
-- `src/facticli/cli_validators.py`: CLI argument validators
 - `src/facticli/skills.py`: skill registry + frontmatter-aware prompt loading
 - `src/facticli/render.py`: human-readable output formatter
 - `src/facticli/web/*`: optional FastAPI GUI + JSON API for claim extraction
@@ -317,10 +316,8 @@ Claim-extraction language policy:
 
 - `--model`, `--base-url`, `--stage-model STAGE=MODEL`, `--stage-effort STAGE=EFFORT`
 - `--max-checks`, `--parallel`, `--model-retries`
-- `--service-tier {auto,default,flex,priority}` (default `FACTICLI_SERVICE_TIER`; flex raises the
-  research timeout to 600 s)
-- `--search-provider {openai,brave,exa}` (`knowledge_store` only in the AVeriTeC runner, with
-  `--knowledge-store-dir`), `--search-results`, `--search-context-size`
+- `--service-tier {auto,default,flex,priority}` (default `FACTICLI_SERVICE_TIER`)
+- `--search-provider {openai,brave,exa}`, `--search-results`, `--search-context-size`
 - `--tool-call-budget`, `--search-cache-dir`
 - `--block-fact-checkers`, `--blocked-domain DOMAIN`
 - `--image PATH_OR_URL` (check and extract-claims; repeatable), `--image-url-base URL`,
@@ -335,8 +332,8 @@ Input/validation rules:
 - `--max-checks`, `--parallel`, `--max-claims`, `--tool-call-budget` are positive integers;
   `--model-retries` is a non-negative integer.
 - `--search-results` accepts integers in the range `1..20` and is the default result count of the
-  brave, exa, and knowledge_store tools.
-- `--tool-call-budget` is what the researcher is told to plan for; the brave, exa, and knowledge_store
+  brave and exa tools.
+- `--tool-call-budget` is what the researcher is told to plan for; the brave and exa
   tools enforce a cap of `SEARCH_CAP_FACTOR` (2) times that. Hosted `openai` search cannot be capped.
 - `--search-cache-dir` requires `--search-provider brave` or `exa` (exit 2 otherwise).
 - `--image` must be an existing file or an http(s) URL with a JPEG/PNG/WebP/GIF of at most 20 MB
@@ -384,8 +381,9 @@ Input/validation rules:
 - A leakage control that cannot be applied stops the run: an unparseable claim date raises instead
   of running without the cutoff.
 - Prefer explicit typed schemas over ad-hoc dict contracts; build stage inputs in `payloads.py`.
-- Keep this project CLI-first and automation-friendly; experiments are shell scripts with explicit
-  flags under `experiments/`, and the AVeriTeC runner records the resolved settings in `.runinfo.json`.
+- Keep this project CLI-first and automation-friendly; raw experiment runs under `experiments/` are
+  gitignored (summary and research pointers in `experiments/README.md`), and the AVeriTeC runner
+  records the resolved settings in `.runinfo.json`.
 
 ## 10) Engineering Conventions
 
