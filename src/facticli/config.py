@@ -59,7 +59,6 @@ class FactCheckRuntimeConfig(InferenceConfig):
     max_chars_per_result_field: int = 1500
     block_fact_checkers: bool = False
     blocked_domains: tuple[str, ...] = ()
-    knowledge_store_dir: str | None = None
     tool_call_budget: int = 8
     search_cache_dir: str | None = None
     # Give the researcher a reverse image search tool (Serper Lens, dated through Exa).

@@ -421,9 +421,8 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(str(tools.call_args.kwargs["cache"].directory), tmp)
 
     def test_search_cache_needs_a_provider_it_can_record(self):
-        for provider in ("openai", "knowledge_store"):
-            with self.assertRaisesRegex(ValueError, "--search-provider brave"):
-                self._build(FactCheckRuntimeConfig(search_provider=provider, search_cache_dir="cache"))
+        with self.assertRaisesRegex(ValueError, "--search-provider brave"):
+            self._build(FactCheckRuntimeConfig(search_provider="openai", search_cache_dir="cache"))
 
     def test_claim_extractor_uses_the_same_endpoint_resolution(self):
         with (

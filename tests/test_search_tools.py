@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 
 import facticli.brave_search as brave
+import facticli.exa_search as exa
 from facticli.brave_search import normalize_brave_results, run_brave_web_search
 from facticli.core.constraints import ResearchConstraints, activate_constraints, deactivate_constraints
 from facticli.core.contracts import SourceEvidence, SourceGrounding
@@ -17,7 +18,7 @@ from facticli.core.grounding import ground_source
 from facticli.core.retrieval import RetrievalJournal, activate_journal, deactivate_journal
 from facticli.core.search_cache import SearchCache
 from facticli.core.truncation import clean_result_text
-from facticli.knowledge_store import run_knowledge_store_search
+from facticli.exa_search import run_exa_web_search
 
 WIKI = "https://en.wikipedia.org/wiki/Eiffel_Tower"
 BRAVE_PAYLOAD = {
@@ -194,36 +195,6 @@ class BraveSearchTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(list(Path(tmp).rglob("*.json"))), 2)
 
 
-class KnowledgeStoreJournalTests(unittest.IsolatedAsyncioTestCase):
-    async def test_chunks_are_journaled_and_the_cap_enforced(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / "7.json").write_text(
-                json.dumps(
-                    [
-                        {"url": "https://stats.example/gdp", "url2text": ["GDP grew by 2.5 percent in 2019 according to the statistics office."]},
-                        {"url": "https://other.example/x", "url2text": ["Unrelated text about weather patterns in spring."]},
-                    ]
-                ),
-                encoding="utf-8",
-            )
-            with _Scope(_complete_journal(search_cap=1), claim_id="7", knowledge_store_dir=tmp) as journal:
-                result = await run_knowledge_store_search("GDP growth 2019", default_count=3)
-                refused = await run_knowledge_store_search("GDP growth 2019 again")
-
-        self.assertEqual(result["results"][0]["url"], "https://stats.example/gdp")
-        self.assertEqual(refused["error"], "search_limit_reached")
-        self.assertEqual([(record.provider, record.refused) for record in journal.records], [("knowledge_store", False), ("knowledge_store", True)])
-        cited = SourceEvidence(title="t", url="https://stats.example/gdp", snippet="GDP grew by 2.5 percent in 2019")
-        self.assertEqual(ground_source(cited, journal), SourceGrounding.QUOTE_MATCHED)
-
-
-if __name__ == "__main__":
-    unittest.main()
-
-
-import facticli.exa_search as exa  # noqa: E402
-from facticli.exa_search import run_exa_web_search  # noqa: E402
-
 EXA_PAYLOAD = {
     "results": [
         {"title": "Eiffel Tower", "url": WIKI, "publishedDate": "2019-05-01T00:00:00.000Z",
@@ -286,3 +257,7 @@ class ExaSearchTests(unittest.IsolatedAsyncioTestCase):
             result = await self._search(lambda request: httpx.Response(500, json={}))
         self.assertEqual(result["error"], "search request failed (HTTP 500)")
         self.assertEqual(journal.records[0].error, "search request failed (HTTP 500)")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -66,7 +66,6 @@ class ResearchConstraints(BaseModel):
     claim_id: str | None = None
     claim_date: str | None = None  # ISO YYYY-MM-DD once normalized
     blocked_domains: list[str] = Field(default_factory=list)
-    knowledge_store_dir: str | None = None
     reference_date: str | None = None  # ISO YYYY-MM-DD
 
 

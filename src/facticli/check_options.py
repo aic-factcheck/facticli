@@ -7,7 +7,35 @@ import os
 from typing import Any
 
 from .config import REASONING_EFFORTS, SERVICE_TIERS, STAGE_NAMES, FactCheckRuntimeConfig, parse_stage_assignments
-from .cli_validators import non_negative_int, positive_int, search_results_int
+
+SEARCH_PROVIDERS: tuple[str, ...] = ("openai", "brave", "exa")
+
+
+def positive_int(raw_value: str) -> int:
+    try:
+        value = int(raw_value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"Expected integer, got: {raw_value!r}") from exc
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"Value must be >= 1, got: {value}")
+    return value
+
+
+def non_negative_int(raw_value: str) -> int:
+    try:
+        value = int(raw_value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"Expected integer, got: {raw_value!r}") from exc
+    if value < 0:
+        raise argparse.ArgumentTypeError(f"Value must be >= 0, got: {value}")
+    return value
+
+
+def search_results_int(raw_value: str) -> int:
+    value = positive_int(raw_value)
+    if value > 20:
+        raise argparse.ArgumentTypeError(f"Value must be between 1 and 20, got: {value}")
+    return value
 
 
 def add_inference_args(parser: argparse.ArgumentParser) -> None:
@@ -56,14 +84,14 @@ def add_inference_args(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def add_fact_check_args(parser: argparse.ArgumentParser, *, search_providers: tuple[str, ...]) -> None:
+def add_fact_check_args(parser: argparse.ArgumentParser) -> None:
     """Flags that configure one fact-check run (one claim)."""
     add_inference_args(parser)
     parser.add_argument("--max-checks", type=positive_int, default=4, help="Maximum number of verification sub-checks.")
     parser.add_argument("--parallel", type=positive_int, default=4, help="Maximum parallel research workers.")
     parser.add_argument(
         "--search-provider",
-        choices=list(search_providers),
+        choices=list(SEARCH_PROVIDERS),
         default=os.getenv("FACTICLI_SEARCH_PROVIDER", "openai"),
         help="Search backend for research stage (default: FACTICLI_SEARCH_PROVIDER or openai).",
     )
@@ -80,7 +108,7 @@ def add_fact_check_args(parser: argparse.ArgumentParser, *, search_providers: tu
         dest="search_results_per_query",
         help=(
             "Results per query when the model does not ask for a number (1-20, default 5); "
-            "used by the brave, exa, and knowledge_store tools."
+            "used by the brave and exa tools."
         ),
     )
     parser.add_argument(
@@ -88,7 +116,7 @@ def add_fact_check_args(parser: argparse.ArgumentParser, *, search_providers: tu
         type=positive_int,
         default=8,
         help=(
-            "Searches a researcher is told to plan for per check (default: 8). The brave, exa, and knowledge_store "
+            "Searches a researcher is told to plan for per check (default: 8). The brave and exa "
             "tools refuse calls beyond twice this number."
         ),
     )
@@ -155,12 +183,8 @@ def missing_environment(args: argparse.Namespace) -> str | None:
         missing_keys = missing_image_search_keys()
         if missing_keys:
             return missing_keys
-    if provider == "knowledge_store" and not getattr(args, "knowledge_store_dir", None):
-        # A choices list does not cover a FACTICLI_SEARCH_PROVIDER default, so `check` gets here too.
-        return (
-            "--search-provider knowledge_store needs a store directory and claim ids: use "
-            "python -m facticli.averitec_submission --knowledge-store-dir DIR."
-        )
+    if provider and provider not in SEARCH_PROVIDERS:
+        return f"Unsupported search provider {provider!r}; expected one of {', '.join(SEARCH_PROVIDERS)}."
     return None
 
 

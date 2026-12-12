@@ -31,7 +31,6 @@ from facticli.core.search_cache import SearchCache
 from facticli.core.usage import StageUsageEvent, apply_usage, track_usage
 from facticli.exa_search import build_exa_web_search_tool
 from facticli.core.images import ClaimImage
-from facticli.knowledge_store import build_knowledge_store_search_tool
 from facticli.reverse_image_search import build_reverse_image_search_tool
 from facticli.skills import load_skill_prompt
 
@@ -144,8 +143,6 @@ def build_search_tools(
         return [build_brave_web_search_tool(**shared, cache=cache), *image_tools]
     if search_provider == "exa":
         return [build_exa_web_search_tool(**shared, cache=cache), *image_tools]
-    if search_provider == "knowledge_store":
-        return [build_knowledge_store_search_tool(**shared), *image_tools]
     raise ValueError(f"Unsupported search provider: {search_provider}")
 
 

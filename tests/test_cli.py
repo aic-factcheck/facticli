@@ -64,17 +64,16 @@ class CLITests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(code, 2)
 
-    async def test_check_command_rejects_knowledge_store_it_cannot_point_at(self):
-        with patch.dict("os.environ", {"FACTICLI_SEARCH_PROVIDER": "knowledge_store"}, clear=False):
+    async def test_check_command_rejects_unknown_search_provider_from_env(self):
+        with patch.dict("os.environ", {"FACTICLI_SEARCH_PROVIDER": "unknown_backend"}, clear=False):
             args = build_parser().parse_args(["check", "Some claim", "--model", "m"])
-        self.assertEqual(args.search_provider, "knowledge_store")  # argparse does not check defaults
         stderr = io.StringIO()
         with patch.dict("os.environ", {"OPENAI_API_KEY": "k"}, clear=False), redirect_stderr(stderr):
             code = await run_check_command(args)
         self.assertEqual(code, 2)
-        self.assertIn("--knowledge-store-dir", stderr.getvalue())
+        self.assertIn("Unsupported search provider", stderr.getvalue())
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            build_parser().parse_args(["check", "Some claim", "--search-provider", "knowledge_store"])
+            build_parser().parse_args(["check", "Some claim", "--search-provider", "unknown_backend"])
 
     async def test_extract_claims_command_rejects_missing_model(self):
         args = build_parser().parse_args(["extract-claims", "Inflation fell below 3%.", "--max-claims", "10", "--json"])

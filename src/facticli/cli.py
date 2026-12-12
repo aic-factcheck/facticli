@@ -12,10 +12,10 @@ from .check_options import (
     add_inference_args,
     fact_check_config,
     missing_environment,
+    positive_int,
     resolve_reverse_image_search,
     stage_routing,
 )
-from .cli_validators import positive_int
 from .config import ClaimExtractionRuntimeConfig
 from .core.images import ClaimImage, ImageError, load_images
 from .pipeline import build_claim_extractor, build_fact_checker
@@ -60,7 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
     check_parser = subparsers.add_parser("check", help="Fact-check a claim.")
     check_parser.add_argument("claim", help="Claim text to verify.")
     _add_image_arg(check_parser, "Image that is part of the claim")
-    add_fact_check_args(check_parser, search_providers=("openai", "brave", "exa"))
+    add_fact_check_args(check_parser)
     check_parser.add_argument(
         "--show-plan",
         action="store_true",

@@ -252,7 +252,6 @@ class FactChecker:
 
         ``claim_date`` (YYYY-MM-DD or D-M-YYYY) is the evidence cutoff; a value
         that does not parse raises instead of running without the cutoff.
-        ``claim_id`` selects the knowledge-store entry for that search provider.
         ``images`` are part of the claim; every stage sees them (``facticli.core.images``).
         """
         say = progress or (lambda _line: None)
@@ -270,7 +269,6 @@ class FactChecker:
             claim_id=str(claim_id) if claim_id is not None else None,
             claim_date=normalized_date,
             blocked_domains=list(self.blocked_domains),
-            knowledge_store_dir=self.config.knowledge_store_dir,
             reference_date=normalized_date or started.date().isoformat(),
         )
         artifacts = RunArtifacts(
@@ -481,8 +479,8 @@ def build_fact_checker(config: FactCheckRuntimeConfig, *, artifacts_dir: str | N
     """Wire the three stages to the configured endpoint, models, and search tool."""
     if config.search_cache_dir and config.search_provider not in ("brave", "exa"):
         raise ValueError(
-            "--search-cache-dir records Brave or Exa responses and needs --search-provider brave or exa: hosted OpenAI search "
-            "runs inside the provider and the knowledge store is already local."
+            "--search-cache-dir records Brave or Exa responses and needs --search-provider brave or exa: "
+            "hosted OpenAI search runs inside the provider."
         )
     endpoint = resolve_endpoint(requested_model=config.model, base_url=config.base_url)
     configure_client(endpoint, max_retries=config.model_retry_attempts)

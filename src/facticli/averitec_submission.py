@@ -14,9 +14,10 @@ from facticli.check_options import (
     fact_check_config,
     missing_environment,
     missing_image_search_keys,
+    non_negative_int,
+    positive_int,
     resolve_reverse_image_search,
 )
-from facticli.cli_validators import non_negative_int, positive_int
 from facticli.core.constraints import normalize_claim_date
 from facticli.core.contracts import FactCheckReport, VeracityVerdict
 from facticli.core.errors import classify_exception, describe_exception, is_fatal
@@ -83,12 +84,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Stop at the first failed claim instead of writing a fallback prediction; completed rows are kept (exit 1).",
     )
-    add_fact_check_args(parser, search_providers=("openai", "brave", "exa", "knowledge_store"))
-    parser.add_argument(
-        "--knowledge-store-dir",
-        default=None,
-        help="Directory of per-claim AVeriTeC knowledge store files ({claim_id}.json[l]); required for --search-provider knowledge_store.",
-    )
+    add_fact_check_args(parser)
     parser.add_argument(
         "--claim-date-field",
         default="claim_date",
@@ -262,9 +258,7 @@ def build_failed_submission_row(
 
 
 def _build_service(args: argparse.Namespace) -> Any:
-    return build_fact_checker(
-        fact_check_config(args, knowledge_store_dir=args.knowledge_store_dir), artifacts_dir=args.artifacts_dir
-    )
+    return build_fact_checker(fact_check_config(args), artifacts_dir=args.artifacts_dir)
 
 
 async def _run_batch(
@@ -557,7 +551,6 @@ async def _run(args: argparse.Namespace) -> int:
             "block_fact_checkers": args.block_fact_checkers,
             "blocked_domains": args.blocked_domains or [],
             "claim_date_field": args.claim_date_field,
-            "knowledge_store_dir": args.knowledge_store_dir,
             "image_field": args.image_field,
             "image_dir": str(args.image_dir),
             "image_url_base": args.image_url_base,
