@@ -15,7 +15,6 @@ REASONING_EFFORTS: tuple[str, ...] = ("none", "minimal", "low", "medium", "high"
 # stops runaway loops.
 SEARCH_CAP_FACTOR = 2
 SERVICE_TIERS: tuple[str, ...] = ("auto", "default", "flex", "priority")
-FLEX_RESEARCH_TIMEOUT_SECONDS = 600.0
 
 
 @dataclass(frozen=True)
@@ -53,7 +52,7 @@ class FactCheckRuntimeConfig(InferenceConfig):
     search_provider: str = "openai"
     search_results_per_query: int = 5
     max_search_queries_per_check: int = 5
-    research_timeout_seconds: float = 120.0
+    research_timeout_seconds: float = 600.0
     research_retry_attempts: int = 1
     max_tool_output_chars: int = 12000
     max_chars_per_result_field: int = 1500
@@ -63,13 +62,6 @@ class FactCheckRuntimeConfig(InferenceConfig):
     search_cache_dir: str | None = None
     # Give the researcher a reverse image search tool (Serper Lens, dated through Exa).
     reverse_image_search: bool = False
-
-    @property
-    def effective_research_timeout_seconds(self) -> float:
-        """Flex requests queue on the provider side, so one research check gets more wall time."""
-        if self.service_tier == "flex":
-            return max(self.research_timeout_seconds, FLEX_RESEARCH_TIMEOUT_SECONDS)
-        return self.research_timeout_seconds
 
 
 @dataclass(frozen=True)

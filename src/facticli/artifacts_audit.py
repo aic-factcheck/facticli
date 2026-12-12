@@ -14,7 +14,7 @@ from facticli.core.contracts import FindingStatus, SourceTier
 from facticli.core.grounding import summarize_grounding
 from facticli.core.source_quality import classify_source_tier
 
-# Post-hoc audit over persisted run artifacts (FileRunArtifactRepository JSON).
+# Post-hoc audit over persisted run_*.json artifacts.
 #
 # Two questions from the 2026 fact-checking literature that a benchmark number
 # alone cannot answer:

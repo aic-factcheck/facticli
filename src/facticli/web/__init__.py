@@ -2,7 +2,7 @@
 
 Exposes a small FastAPI application that serves a branded single-page frontend
 and a JSON ``POST /api/extract`` endpoint backed by the same
-``ClaimExtractionService`` used by the CLI.
+``ClaimExtractor`` used by the CLI.
 """
 from __future__ import annotations
 

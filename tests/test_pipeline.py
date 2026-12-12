@@ -280,9 +280,8 @@ class ResearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([s.grounding for s in finding.sources], [SourceGrounding.QUOTE_MATCHED, SourceGrounding.UNMATCHED])
         self.assertEqual(len(artifacts.research_checks[0].retrieval), 1)
 
-    async def test_flex_tier_lengthens_the_research_timeout(self):
-        self.assertEqual(FactCheckRuntimeConfig(service_tier="flex").effective_research_timeout_seconds, 600.0)
-        self.assertEqual(FactCheckRuntimeConfig().effective_research_timeout_seconds, 120.0)
+    async def test_default_research_timeout_accommodates_slow_models(self):
+        self.assertEqual(FactCheckRuntimeConfig().research_timeout_seconds, 600.0)
 
 
 class JudgeTests(unittest.IsolatedAsyncioTestCase):

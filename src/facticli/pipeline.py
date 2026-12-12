@@ -365,7 +365,7 @@ class FactChecker:
     async def research_check(self, claim: str, check: VerificationCheck, artifacts: RunArtifacts) -> AspectFinding:
         """Research one check with retries; each attempt runs under its own journal and search cap."""
         artifact = artifacts.get_or_create_check(check)
-        timeout = self.config.effective_research_timeout_seconds or None
+        timeout = self.config.research_timeout_seconds or None
         last_error: Exception | None = None
         for _attempt in range(1 + max(0, self.config.research_retry_attempts)):
             artifact.attempts += 1

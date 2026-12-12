@@ -196,3 +196,23 @@ def refuse_search_over_cap(provider: str, query: str) -> dict[str, Any] | None:
         "result_count": 0,
         "results": [],
     }
+
+
+def search_error_result(provider: str, query: str, exc: Exception) -> dict[str, Any]:
+    """Record a non-fatal search failure in the journal and return a model-readable tool result."""
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    error = f"search request failed ({f'HTTP {status}' if status else type(exc).__name__})"
+    journal = get_journal()
+    if journal is not None:
+        journal.add(RetrievalRecord(provider=provider, query=query, error=error))
+    return {
+        "provider": provider,
+        "query": query,
+        "error": error,
+        "instruction": (
+            "This search failed. Try once more with a different, simpler query; if searches keep "
+            "failing, finish with the evidence you already have and note the failure in the caveats."
+        ),
+        "result_count": 0,
+        "results": [],
+    }

@@ -79,7 +79,7 @@ def add_inference_args(parser: argparse.ArgumentParser) -> None:
         default=os.getenv("FACTICLI_SERVICE_TIER") or None,
         help=(
             "OpenAI processing tier for every model call (default: FACTICLI_SERVICE_TIER or the provider's). "
-            "flex is half price and slower; research checks then get a longer timeout."
+            "flex is half price and slower."
         ),
     )
 

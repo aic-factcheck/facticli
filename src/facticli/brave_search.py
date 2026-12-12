@@ -11,7 +11,7 @@ from agents import FunctionTool, RunContextWrapper, default_tool_error_function,
 
 from facticli.core.constraints import get_constraints, is_blocked_url
 from facticli.core.errors import SearchAuthError
-from facticli.core.retrieval import RetrievalRecord, get_journal, refuse_search_over_cap
+from facticli.core.retrieval import RetrievalRecord, get_journal, refuse_search_over_cap, search_error_result
 from facticli.core.search_cache import SearchCache
 from facticli.core.truncation import UNTRUSTED_CONTENT_NOTICE, clean_result_text, truncate_search_results
 
@@ -134,21 +134,7 @@ async def run_brave_web_search(
         try:
             raw_results = await _request_brave(params, api_key)
         except (httpx.HTTPError, ValueError) as exc:
-            status = getattr(getattr(exc, "response", None), "status_code", None)
-            error = f"search request failed ({f'HTTP {status}' if status else type(exc).__name__})"
-            if journal is not None:
-                journal.add(RetrievalRecord(provider=PROVIDER, query=query, error=error))
-            return {
-                "provider": PROVIDER,
-                "query": query,
-                "error": error,
-                "instruction": (
-                    "This search failed. Try once more with a different, simpler query; if searches keep "
-                    "failing, finish with the evidence you already have and note the failure in the caveats."
-                ),
-                "result_count": 0,
-                "results": [],
-            }
+            return search_error_result(PROVIDER, query, exc)
         if cache is not None:
             cache.put(request, raw_results)
 
