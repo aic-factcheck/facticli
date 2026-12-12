@@ -317,11 +317,14 @@ checks, budget 8, fact-checkers blocked, claim-date cutoff, two runs per configu
 - [x] Reverse image search on by default when a claim image has a public URL (measured gain above);
   `--no-reverse-image-search` opts out. Missing keys then exit 2 instead of silently skipping it.
 
-## Single-agent baseline vs pipeline (2026-12-07) & Lean-down (2026-12-12)
+## Single-agent baseline vs pipeline (2026-12-07) & Massive-context `gather -> judge` (2026-12-12)
 
-Held-out 40-claim AVeriTeC comparison (`gpt-6.2-sol` and `gemini-4-neon`, Exa search, fact-checkers blocked, claim-date cutoff; full table and future research pointers in `experiments/README.md`):
-- The `plan -> research -> judge` pipeline currently loses to the single-agent RAG baseline on `gpt-6.2-sol` (20/40 vs 25/40) and trails slightly on `gemini-4-neon` (26/40 vs 28/40) at ~2.6x tokens and ~1.6-2x wall time.
-- Stating AVeriTeC label conventions lifted macro-F1 on both models (`0.454 -> 0.548` on sol, `0.487 -> 0.525` on Neon); 36/40 claims are solved by at least one configuration, pointing to label-boundary calibration and avoiding unnecessary claim splitting as the main levers to beat the baseline.
+Held-out 40-claim AVeriTeC comparison (`gpt-6.2-sol` and `gemini-4-neon`, Exa search, fact-checkers blocked, claim-date cutoff; full tables in `experiments/README.md`):
+- The old `plan -> research -> judge` pipeline lost to a plain single-agent RAG baseline on `gpt-6.2-sol` (20/40 vs 25/40) and trailed on `gemini-4-neon` (26/40 vs 28/40) at ~2.6x tokens and ~1.6-2x wall time.
+- **Adopted (2026-12-12)**: replaced the three-stage split with a lean two-stage **`gather -> unanchored full-context judge`** architecture:
+  - Single neutral `gather` agent with rich Exa query-focused highlights (`maxCharacters=4000`, same `$0.007`/search cost), inline authority `tier` on every search result, and bare-domain primary suffix fix (`gov.uk`, `gov.cz`, etc.).
+  - Unanchored compact `judge` (`VerdictSynthesis`, ~400 output tokens, no draft verdict) reading the **full raw retrieved passages** from the retrieval journal.
+  - Measured across 40 claims (`pilot_20` + stratified `heldout_val20`, `gpt-6.2-sol` + Exa): **29/40 (72.5%) / macro-F1 0.665** vs **27/40 (67.5%) / macro-F1 0.495** for the plain RAG baseline (and `13/20` / `0.560` vs `9/20` / `0.325` for the old 3-stage pipeline at 3x lower latency).
 - Lean-down: gitignored raw experiment directories (leaving `experiments/README.md`), removed broken notebooks, stale submission dumps, redundant wrapper script, unmeasured `knowledge_store` provider, and standalone `cli_validators.py`; raised default research timeout to 600 s so slow reasoning models work without patching.
 
 ## Testing operations

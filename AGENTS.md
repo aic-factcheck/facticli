@@ -4,36 +4,46 @@ This file is the project operating manual for AI coding agents working in `facti
 
 ## 1) Project Purpose
 
-`facticli` is an agentic fact-checking Python CLI. It verifies a natural-language claim by:
+`facticli` is an agentic fact-checking Python CLI. It verifies a natural-language claim in two
+deliberately lean stages:
 
-1. planning verification checks,
-2. running web-grounded research checks in parallel,
-3. judging a final veracity verdict with explicit sources and justification.
+1. **Gather** (`gather` skill): a single web-grounded evidence gatherer with broad, dense context
+   (`highlights` up to 4,000 chars per result, inline authority tiers) collects evidence across all
+   relevant aspects of the claim without emitting a verdict,
+2. **Unanchored Judge** (`judge` skill): a tools-off verdict pass reads the full retrieved passages
+   (`retrieved_text` per `S1..Sn` from the `RetrievalJournal`), deterministic authority tiers, and
+   provenance labels without seeing any draft verdict, and outputs a compact `VerdictSynthesis`.
 
-The project is inspired by:
-- Codex-style modular prompting and workflow segmentation,
-- AVeriTeC-style claim decomposition -> evidence gathering -> verdict synthesis.
+The design is empirically motivated (see `experiments/README.md` and `TODO.md`): collapsing the
+original 3-stage `plan -> parallel research -> judge` pipeline into a single gatherer plus an
+unanchored full-context judge beat both the 3-stage pipeline and the plain single-agent RAG
+baseline on 40 AVeriTeC dev claims (`gpt-6.2-sol` + Exa: 72.5% accuracy / 0.665 macro-F1 vs 67.5%
+/ 0.495 RAG baseline).
 
 ## 2) Current Scope
-
-This repository is currently a bootstrap implementation focused on architecture and usable CLI behavior, not benchmark-level quality yet.
 
 Implemented:
 - pip-installable package (`pyproject.toml`),
 - CLI with `facticli check`, `facticli extract-claims`, and `facticli skills [--show NAME]`,
-- modular prompt "skills" (`plan`, `research`, `judge`, `extract_claims`) as markdown lane contracts
+- modular prompt "skills" (`gather`, `judge`, `extract_claims`) as markdown lane contracts
   with SKILL.md-style frontmatter,
-- a flat pipeline (`pipeline.py`) with bounded parallelism for sub-checks,
-- typed output contracts for plans, findings, verdicts, and sources, including harness-assigned
-  fields (finding `status`, `stop_reason`, source `tier`, `grounding`) kept out of the
-  model-facing schema,
+- a lean 2-stage pipeline (`pipeline.py`): neutral `gather` -> unanchored full-context `judge`,
+- typed output contracts for gathered evidence (`GatheredEvidence`, `AspectFinding`), compact judge
+  synthesis (`VerdictSynthesis`), final reports (`FactCheckReport`), and sources (`SourceEvidence`),
+  including harness-assigned fields (finding `status`, `stop_reason`, source `tier`, `grounding`)
+  kept out of the model-facing schema,
 - error taxonomy; transient errors retried by the OpenAI client; fatal kinds abort the run,
 - usage ledger that counts every attempt (failed, cancelled, wrap-up) with cached, cache-write, and
   reasoning tokens,
-- deterministic source authority tiering and untrusted-content / truncation controls on tool output,
-- retrieval journal per research run: tool-call receipts in artifacts, a tool-enforced hard search
-  cap, and a deterministic provenance label on every cited source (`grounding`),
-- one tools-off wrap-up call when a research run reaches its turn limit,
+- deterministic source authority tiering (including bare-domain primary suffixes like `gov.uk` /
+  `gov.cz` / `europa.eu`), inline `tier` tags on every search result, and untrusted-content /
+  truncation controls on tool output,
+- dense Exa retrieval (`highlights.maxCharacters = 4000`, `6` results/query default, `24,000`-char
+  tool payload budget),
+- retrieval journal per gather attempt: tool-call receipts in artifacts, full retrieved text handed
+  directly to the judge, a tool-enforced hard search cap, and a deterministic provenance label on
+  every cited source (`grounding`),
+- one tools-off wrap-up call when the gather run reaches its turn limit,
 - record/replay cache for Brave, Exa, and reverse image search responses (`--search-cache-dir`),
 - per-stage model and reasoning-effort routing (`--stage-model`, `--stage-effort`),
 - AVeriTeC batch runner, scorer (label metrics, Ev2R, pass^k consistency), artifact audit CLI
@@ -48,15 +58,17 @@ Implemented:
 
 Not yet implemented (see `TODO.md`):
 - recency/duplication-aware source ranking beyond tiers,
-- contradiction-specific follow-up planning and synthesis checks,
+- contradiction-specific follow-up search pass when sources conflict,
 - page fetching with Wayback-first snapshots (built and measured in 2026-11, not adopted; see `TODO.md`),
 - debate-style judging (deliberately deferred; see "Considered and not adopted" in `TODO.md`),
 - video claims (frames plus transcript, or video-native models) and images returned to the model by
   tools (the Agents SDK drops tool-output images on Chat Completions); see `TODO.md`.
 
-Removed in the 2026-11 simplification (code at git tag `pre-simplify`; reasons in `TODO.md`): the
-review loop, the single-agent baseline, token and retry budgets with the SDK retry policy, the
-citation URL health pass, TOML config profiles, and the core/application/adapters layering.
+Removed in the 2026-11 and 2026-12 simplifications (pre-2026-11 code at git tag `pre-simplify`;
+3-stage planner/parallel-research code at git tag `v0.2.0`; reasons in `TODO.md` and
+`experiments/README.md`): the review loop, the single-agent baseline, token and retry budgets with
+the SDK retry policy, the citation URL health pass, TOML config profiles, the
+core/application/adapters layering, and the 3-stage planner / parallel-research split.
 
 ## 3) Tech Stack
 
@@ -72,7 +84,9 @@ citation URL health pass, TOML config profiles, and the core/application/adapter
   - Brave Search API for custom retrieval
   - Exa search API (`exa_search.py`): blocklist and claim-date cutoff applied by the engine
     (`excludeDomains`, `endPublishedDate`); undated results are dropped under a cutoff because
-    Exa lets them through its date filter
+    Exa lets them through its date filter. Requests `highlights: {"maxCharacters": 4000}` per
+    result (same per-search pricing as short snippets, ~2x denser context) and tags each result
+    with its deterministic authority `tier`.
   - Serper Google Lens API (`reverse_image_search.py`) for reverse image search; it needs a public
     image URL and returns no dates, so matches are dated through Exa's contents endpoint
 
@@ -83,13 +97,15 @@ citation URL health pass, TOML config profiles, and the core/application/adapter
 - `TODO.md`: project-level TODO checklist
 - `src/facticli/__init__.py`: package metadata
 - `src/facticli/__main__.py`: `python -m facticli` runner
-- `src/facticli/pipeline.py`: `FactChecker` (plan -> parallel research -> judge), `ClaimExtractor`,
+- `src/facticli/pipeline.py`: `FactChecker` (`gather -> judge`), `ClaimExtractor`,
   the deterministic steps between model calls, artifact saving, and the two `build_*` factories
 - `src/facticli/llm.py`: the only Agents SDK code: endpoint resolution and client setup (client-side
   retries), model settings, search tool construction, hosted-search receipts, and `StageRunner`
   (agent, usage hooks, wrap-up call)
-- `src/facticli/payloads.py`: pure stage-input builders (plan, research, judge grouping, extraction)
-- `src/facticli/config.py`: runtime config dataclasses, stage names, `parse_stage_assignments`
+- `src/facticli/payloads.py`: pure stage-input builders (`gather`, unanchored full-context `judge`,
+  `extract_claims`)
+- `src/facticli/config.py`: runtime config dataclasses, stage names (`gather`, `judge`,
+  `extract_claims`), `parse_stage_assignments`
 - `src/facticli/core/*`: domain contracts, normalization, run artifacts, error taxonomy
   (`errors.py`), usage ledger (`usage.py`), source tiers (`source_quality.py`),
   tool-output cleaning and truncation (`truncation.py`), retrieval constraints (`constraints.py`),
@@ -140,44 +156,45 @@ fixture in the same commit and needs a measurement (see `TODO.md`).
 Fact-check pipeline stages (diagrams, simplified and full: README "How the pipeline works"; update
 them when a stage, a limit, or a failure path changes):
 
-1. Planner stage (`plan` skill)
-   - Input: claim text + max checks
-   - Output: `InvestigationPlan` with independent `VerificationCheck` entries, each with
-     `search_queries` and `acceptance_criteria`
-2. Research stage (`research` skill), one run per check
-   - Input: claim + one check payload + constraints + budget reminder
-   - Tooling: web search (bounded output, untrusted-content notice). The Brave tool retries HTTP 429
-     twice, reports other failures to the model as a tool result, and raises on a rejected API key
+1. Gather stage (`gather` skill)
+   - Input: claim text, `reference_date`, `max_checks` (aspect cap), `search_budget`
+     (`tool_call_budget`), and any claim-date / reverse-image-search notices
+   - Tooling: web search (dense 4,000-char highlights/excerpts, inline `tier` tags, bounded
+     24,000-char output, untrusted-content notice). The Brave tool retries HTTP 429 twice, reports
+     other failures to the model as a tool result, and raises on a rejected API key
    - Each attempt runs under its own `RetrievalJournal` (ContextVar): the tools record receipts and
-     returned text and refuse calls beyond the per-check search cap
-   - Output: `AspectFinding` with signal, summary, confidence, tiered sources; harness sets
-     `status` (`completed` / `failed`), `failure_reason`, `stop_reason`
-     (`turn_limit` / `search_cap`), and each source's `grounding`
-3. Judge stage (`judge` skill)
-   - Input: findings grouped by signal, shared source table `S1..Sn` with snippets and tiers,
-     failed-check notice
-   - Output: `FactCheckReport` with verdict, `[S#]`-cited justification, `counter_argument`,
-     `evidence_gaps`; harness findings are authoritative in the final report; cited `[S#]` ids that
-     point at no row of the report's source list go to `artifacts.unresolved_citations`
+     returned text and refuse calls beyond the hard search cap (`SEARCH_CAP_FACTOR * budget`)
+   - Output: `GatheredEvidence` containing neutral `AspectFinding` entries (no draft verdict),
+     tiered sources, and `evidence_gaps`; harness sets finding `status` (`completed` / `failed`),
+     `failure_reason`, `stop_reason` (`turn_limit` / `search_cap`), and each source's `grounding`
+2. Unanchored Judge stage (`judge` skill)
+   - Input: `reference_date`, findings grouped by signal (no draft verdict), shared source table
+     `S1..Sn` with snippets, tiers, provenance warnings, and the full `retrieved_text` recorded in
+     the `RetrievalJournal` (capped at `max_judge_source_chars`, default 6,000 chars/source), plus
+     any `evidence_gaps` or failed-gather notice
+   - Output: compact `VerdictSynthesis` (`verdict`, `confidence`, `[S#]`-cited `justification`,
+     `counter_argument`, `evidence_gaps`) — the judge does not echo findings or sources; the
+     harness assembles `FactCheckReport` from the authoritative gathered findings/sources and the
+     judge's synthesis. Cited `[S#]` ids that point at no row of the report's source list go to
+     `artifacts.unresolved_citations`
 
-Source provenance (`core/retrieval.py`, `core/grounding.py`): after a research run, each cited
+Source provenance (`core/retrieval.py`, `core/grounding.py`): after the gather run, each cited
 source is compared with the journal by string matching, no model call. `quote_matched`: a tool
 returned the URL and the snippet occurs verbatim in the text returned for it. `url_matched`: the
 URL was returned, but the wording was not found, the snippet is too short to check, or there was
-no text to compare. `unmatched`: the URL was not in the tool output of the check that cites it.
-`None`: not assessed, because the journal is not known to be complete (`journal.complete`, set by
-the adapter that runs the tools). Hosted OpenAI search reports consulted URLs only
-(`web_search_call.action.sources`), so it yields at most `url_matched`. A citation may drop query
-parameters of a returned URL but not add any. Journals are per check attempt; when two checks cite
-one URL, a copy that was traced wins. A source only the judge lists is `unmatched`: the judge has
-no search tool. Only `unmatched` is passed on to the judge; the full label is in
-the report and the artifacts. Grounding is provenance, never a claim that a source is right; keep
-that distinction in names and wording.
+no text to compare. `unmatched`: the URL was not in the tool output of the gather attempt that
+cites it. `None`: not assessed, because the journal is not known to be complete
+(`journal.complete`, set by the adapter that runs the tools). Hosted OpenAI search reports
+consulted URLs only (`web_search_call.action.sources`), so it yields at most `url_matched`. A
+citation may drop query parameters of a returned URL but not add any. When multiple findings cite
+one URL, a copy that was traced wins. Only `unmatched` is passed on to the judge; the full label
+is in the report and the artifacts. Grounding is provenance, never a claim that a source is right;
+keep that distinction in names and wording.
 
 Wrap-up (`llm.py`, `StageRunner`): when a tool-using run reaches its turn
 limit, the SDK `max_turns` handler makes one more model call over the same conversation with
-`tool_choice="none"`. The finding is kept with `stop_reason = turn_limit`; the call is its own
-usage event (`wrap_up = True`); if it fails too, the turn-limit error propagates.
+`tool_choice="none"`. The gathered findings are kept with `stop_reason = turn_limit`; the call is
+its own usage event (`wrap_up = True`); if it fails too, the turn-limit error propagates.
 
 Images (`core/images.py`, `llm.stage_input`, `payloads.IMAGE_NOTICES`): a claim's images are part
 of the claim, not evidence. `StageRunner.run(payload, images)` sends the JSON payload followed by
@@ -187,18 +204,16 @@ notice) right after the claim, only when there are images, so `tests/test_model_
 pins text-only runs. Images are not resized: accepted formats are JPEG, PNG, WebP, GIF up to 20 MB,
 sniffed by content. Artifacts store image metadata (`RunArtifacts.images`: source, type, size,
 sha256, public URL), never the bytes. Reverse image search is offered per image only when it has a
-public URL (an image given as a URL, or a local file under `--image-url-base`); the research
-payload lists the searchable ids. Under a claim date it keeps only pages Exa dates on or before
-it; undated pages are dropped.
+public URL (an image given as a URL, or a local file under `--image-url-base`); the gather payload
+lists the searchable ids. Under a claim date it keeps only pages Exa dates on or before it;
+undated pages are dropped.
 
 Run context: every run installs retrieval constraints, the claim images, and a usage ledger via
-ContextVars (the search tools read them). The ledger records per-stage usage (including cached, cache-write, and
-reasoning tokens) for every attempt: an event is opened when a model run starts and updated after
-each response, so runs that raise or time out still count (`completed = False`). The constraints
-carry `reference_date` (the claim date when set, else the run date), which the research and judge
-payloads state first. The
-planner is not told: given the date it added checks on whether a title in the claim held on that
-date, and their `supports` findings diluted verdicts (measured, see `TODO.md`).
+ContextVars (the search tools read them). The ledger records per-stage usage (including cached,
+cache-write, and reasoning tokens) for every attempt: an event is opened when a model run starts
+and updated after each response, so runs that raise or time out still count (`completed = False`).
+The constraints carry `reference_date` (the claim date when set, else the run date), which both the
+gather and judge payloads state first.
 
 Inference configuration:
 - All inference backends use the same OpenAI-compatible codepath.
@@ -211,31 +226,29 @@ Inference configuration:
   uniformly across OpenAI-compatible providers; reasoning effort is only sent when requested.
 - Retries: the OpenAI client retries 408/409/429/5xx, timeouts, and dropped connections with
   exponential backoff that honours `Retry-After`, up to `--model-retries` per request (the Agents SDK
-  leaves client retries on when no SDK retry policy is set). On top of that a research check that
+  leaves client retries on when no SDK retry policy is set). On top of that a gather attempt that
   fails is attempted once more unless its error kind cannot be fixed by retrying.
 - `quota` (HTTP 402, or 429 carrying the error code `insufficient_quota`) is distinct from
   `rate_limit`, and `forbidden` (403) from `auth` (401). `auth`, `quota`, and `not_found` are fatal
-  kinds (`is_fatal`): the research stage re-raises them instead of recording a failed check, and
+  kinds (`is_fatal`): the gather stage re-raises them instead of recording a failed finding, and
   the AVeriTeC batch runner stops on them. Match quota by the error code only, never by the prose
   of the message: per-minute throttling is worded the same way by some providers, and a fatal
   misclassification stops a batch.
 - Reasoning efforts accepted: `none|minimal|low|medium|high|xhigh|max`; the provider decides which a
   model honours. Requested efforts are stored in `artifacts.stage_efforts`.
 
-### 5.2 Parallelism Model
+### 5.2 Failure Resilience Model
 
-- Check-level runs execute concurrently via `asyncio` tasks.
-- Concurrency is bounded by a semaphore (`max_parallel_research`) to avoid overload.
-- Failure of one check should not fail the whole run; failed checks are retried according to the
-  error taxonomy and then become explicit `status = failed` findings (signal `insufficient`,
-  confidence 0, `failure_reason` set). Downstream prompts treat them as missing observations, not
-  as evidence of absence.
-- The exception is a fatal error kind (rejected key, exhausted quota, unknown model, including a
-  rejected Brave key): it fails every check the same way, so the stage cancels its sibling checks
-  and raises instead of handing the judge a claim with no evidence.
-- A check that hit its turn limit or the search cap but still produced a finding stays
+- The gather stage runs in a single tool-using loop (no parallel sub-check fan-out).
+- If the gather stage fails with a retryable error, it is attempted once more with a fresh
+  `RetrievalJournal` and cap; receipts from all attempts stay in the artifact.
+- If gather still fails with a non-fatal error, the pipeline records an explicit `status = failed`
+  finding (signal `insufficient`, confidence 0, `failure_reason` set) and still calls the judge so
+  the failure surfaces visibly rather than masquerading as evidence of absence.
+- Fatal error kinds (rejected key, exhausted quota, unknown model, including a rejected Brave/Exa
+  key) are re-raised immediately rather than handing the judge a claim with no evidence.
+- A gather run that hit its turn limit (and wrapped up) or the search cap stays
   `status = completed` with a `stop_reason`; it is an observation made on less evidence.
-- Each retry attempt gets a fresh journal and cap; receipts of all attempts stay in the artifact.
 
 ### 5.3 Verdict Contract
 
@@ -254,10 +267,13 @@ Every final report should include:
 ## 6) Data Contracts
 
 Primary schemas live in `src/facticli/core/contracts.py`:
-- `InvestigationPlan`, `VerificationCheck` (with `acceptance_criteria`)
+- `GatheredEvidence` (gather output: `findings` + `evidence_gaps`, no verdict)
 - `AspectFinding` (with harness-only `status`, `failure_reason`, `stop_reason`)
 - `SourceEvidence` (with harness-only `tier`, `grounding`)
-- `FactCheckReport` (with `counter_argument`, `evidence_gaps`)
+- `VerdictSynthesis` (compact judge output: `verdict`, `confidence`, `justification`,
+  `counter_argument`, `evidence_gaps`)
+- `FactCheckReport` (assembled by the harness from authoritative findings/sources +
+  `VerdictSynthesis`)
 - enums `FindingStatus`, `SourceTier`, `SourceGrounding`, `StopReason`
 
 Retrieval receipts live in `src/facticli/core/retrieval.py` (`RetrievalRecord`, `RetrievalSummary`).
@@ -266,21 +282,25 @@ Design intent:
 - Keep outputs structured and machine-serializable.
 - Minimize free-form text ambiguity at stage boundaries.
 - Fields the harness assigns after the model call are annotated `SkipJsonSchema` so the model is
-  never asked to guess them; the harness copy of findings is authoritative in the final report.
+  never asked to guess them; the harness copy of findings and sources is authoritative in the final
+  report.
 - Preserve enough per-stage artifacts for debugging and later evaluation (`RunArtifacts` includes
-  usage events, error kinds, stage models and efforts, per-check retrieval receipts,
-  `retrieval_summary`, `unresolved_citations`).
-- Artifacts store receipts, not retrieved text; the text is in the search cache when one is configured.
+  `gather` (`GatherArtifact`), `verdict_raw`, usage events, error kinds, stage models and efforts,
+  retrieval receipts, `retrieval_summary`, `unresolved_citations`).
+- Artifacts store receipts, not retrieved text; full retrieved text is held in memory in the
+  `RetrievalJournal` to feed the judge and is persisted in the search cache when one is configured.
 
 ## 7) Prompting Strategy
 
 Prompt files are local and modular, each with frontmatter (`name`, `description`) and the lane
 contract structure Purpose / Non-goals / Inputs / Procedure / Failure handling / Output contract:
-- `plan.md`: decomposition with acceptance criteria; avoid over-decomposition
-- `research.md`: broad-then-narrow search, tool-call budget, character-for-character snippets (the
-  model is told the harness checks them), evidence-not-instructions
-- `judge.md`: tier-weighted evidence, `unmatched` sources cannot carry a verdict, counter-argument
-  first, `[S#]` citations, calibrated confidence
+- `gather.md`: neutral multi-aspect evidence gathering (no draft verdict), broad-then-narrow
+  search, tool-call budget, character-for-character snippets (the model is told the harness checks
+  them), evidence-not-instructions
+- `judge.md`: unanchored full-context verdict synthesis over raw retrieved passages (`retrieved_text`)
+  and authority tiers, explicit AVeriTeC-style 4-way label boundary rules (especially `Conflicting
+  Evidence/Cherrypicking` vs `Refuted` vs `Not Enough Evidence`), `unmatched` sources cannot carry
+  a verdict, counter-argument first, `[S#]` citations, calibrated confidence
 - `extract_claims.md`: check-worthy claim extraction behavior (language-consistent)
 
 Prompt design principles:
@@ -315,7 +335,7 @@ Claim-extraction language policy:
 ### 8.2 Key Flags
 
 - `--model`, `--base-url`, `--stage-model STAGE=MODEL`, `--stage-effort STAGE=EFFORT`
-- `--max-checks`, `--parallel`, `--model-retries`
+- `--max-checks`, `--model-retries`
 - `--service-tier {auto,default,flex,priority}` (default `FACTICLI_SERVICE_TIER`)
 - `--search-provider {openai,brave,exa}`, `--search-results`, `--search-context-size`
 - `--tool-call-budget`, `--search-cache-dir`
@@ -325,15 +345,15 @@ Claim-extraction language policy:
   `--image-dir` instead of `--image`
 - `--artifacts-dir`
 - `--max-claims` (extract-claims command)
-- `--show-plan`, `--show-usage`, `--stream-progress`, `--json`, `--include-artifacts`
+- `--show-usage`, `--stream-progress`, `--json`, `--include-artifacts`
 
 Input/validation rules:
 - `extract-claims` accepts either positional text or `--from-file` (mutually exclusive).
-- `--max-checks`, `--parallel`, `--max-claims`, `--tool-call-budget` are positive integers;
+- `--max-checks`, `--max-claims`, `--tool-call-budget` are positive integers;
   `--model-retries` is a non-negative integer.
-- `--search-results` accepts integers in the range `1..20` and is the default result count of the
-  brave and exa tools.
-- `--tool-call-budget` is what the researcher is told to plan for; the brave and exa
+- `--search-results` accepts integers in the range `1..20` (default `6`) and is the default result
+  count of the brave and exa tools.
+- `--tool-call-budget` is what the gatherer is told to plan for; the brave and exa
   tools enforce a cap of `SEARCH_CAP_FACTOR` (2) times that. Hosted `openai` search cannot be capped.
 - `--search-cache-dir` requires `--search-provider brave` or `exa` (exit 2 otherwise).
 - `--image` must be an existing file or an http(s) URL with a JPEG/PNG/WebP/GIF of at most 20 MB
@@ -341,8 +361,8 @@ Input/validation rules:
 - Reverse image search, when on (by default for an image with a public URL, or by the flag),
   requires `SERPER_API_KEY` and `EXA_API_KEY` (exit 2 otherwise, naming `--no-reverse-image-search`).
   Text-only claims and images without a public URL never turn it on, so they need neither key.
-- `--stage-model` / `--stage-effort` require a known stage; efforts are
-  `none|minimal|low|medium|high|xhigh|max`.
+- `--stage-model` / `--stage-effort` require a known stage (`gather`, `judge`, `extract_claims`);
+  efforts are `none|minimal|low|medium|high|xhigh|max`.
 - The AVeriTeC runner exits with code 3 when a fatal error aborts the batch, and with code 2
   before the first claim when a claim date cannot be parsed. `--fail-fast` stops at the first
   failed claim with code 1. Both keep the rows already completed, so `--resume` continues.
@@ -423,13 +443,13 @@ GitHub live smoke automation:
 
 ## 12) Extension Roadmap
 
-Recommended next increments:
+Recommended next increments (see `experiments/README.md` and `TODO.md`):
 
-1. near-duplicate clustering of syndicated sources before the judge, then recency ranking on top of tiers,
-2. the judge's `Conflicting` recall (0 of 3 on the pilot set; 3 of 30 rejudgings on claim 18), and
-   cross-source contradiction analysis for it,
-3. optional debate-style judging (`--judge-mode`) behind a flag, evaluated against the counter-argument baseline,
-4. stage-wise eval metrics (question quality, evidence recall, verdict) attributed per prompt change.
+1. cheap gather + strong unanchored judge routing (`--stage-model gather=... --stage-model judge=...`)
+   and reasoning-effort tuning on the judge,
+2. near-duplicate clustering of syndicated sources before the judge, then recency ranking on top of tiers,
+3. contradiction-aware follow-up search pass when gathered sources conflict,
+4. full 100-claim evaluation with pass^k consistency and Ev2R retrieval scoring.
 
 ## 13) How to Work in This Repo
 

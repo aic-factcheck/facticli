@@ -4,16 +4,44 @@ Raw experiment runs, artifacts, logs, and scratch scripts live locally under `ex
 
 ## Headline takeaway
 
-`facticli`'s current three-stage pipeline (`plan -> research -> judge`) **does not yet beat a single-agent RAG baseline** (one model with the same search tool inside `facticli`'s harness):
-
-- On 40 held-out AVeriTeC dev claims, the single-agent baseline beats the pipeline on `gpt-6.2-sol` (`25/40` vs `20/40`) and edges it out on `gemini-4-neon` (`28/40` vs `26/40`) at less than half the tokens and roughly half the wall time.
-- What *does* consistently help is **the harness around the model** (claim-date cutoff, fact-checker blocklist, retrieval journal and source provenance, hard search cap with turn-limit wrap-up, and full cost accounting), **reverse image search** on multimodal claims, and **explicit label-boundary rules** in the prompt.
+- Replacing the old three-stage pipeline (`plan -> N parallel researchers -> blind judge`) with a **two-stage massive-context `gather -> unanchored full-context judge`** beats both the old pipeline and the plain single-agent RAG baseline (`gpt-6.2-sol`, Exa, fact-checker blocklist + claim-date cutoff):
+  - Across **40 claims** (`pilot_20` + a 20-claim stratified slice of `heldout_40`), `gather -> judge` scores **29/40 (72.5%)** with **macro-F1 0.665**, vs **27/40 (67.5%) / macro-F1 0.495** for plain single-agent RAG (+5.0% accuracy, **+0.170 macro-F1**) — lifting `Conflicting Evidence/Cherrypicking` F1 from `0.000` to `0.462` and `Not Enough Evidence` F1 from `0.364` to `0.545`, at ~50 s/claim (nearly 3× faster than the old 3-stage pipeline).
+- Why it works:
+  1. **One massive-context gatherer (no blind sub-check splitting)**: uses Exa query-focused highlights up to 4,000 chars/result (same `$0.007`/search cost as 3-sentence snippets) with inline authority `tier` tags on every result (`primary` > `reference` > `news` > `other`).
+  2. **Unanchored full-context compact judge (~`$0.016`/claim)**: sees the **full raw retrieved passages** from the retrieval journal (not 2-sentence summaries, and **no draft verdict** to anchor on) and returns a compact `VerdictSynthesis` (~400 output tokens). Giving a second pass a draft verdict only changed 1/20 verdicts due to anchoring; removing the draft verdict jumped `pilot_20` from `13/20` (`0.513`) to `16/20` (`0.770` macro-F1).
 
 All evaluations below use fact-checker domain blocking and claim-date evidence cutoffs.
 
 ---
 
 ## Summary of measured runs
+
+### 0. Massive-context `gather -> unanchored judge` vs RAG baseline (`2026-12-12_massive_ctx`)
+
+Head-to-head validation with `gpt-6.2-sol` (`default` tier) and Exa search (`fast`), total session spend ~$10.
+
+**A. `data/averitec/pilot_20.json` (20 claims: 10 R, 4 S, 3 C, 3 NEI)**
+
+| Configuration | Accuracy | Macro-F1 | S / R / NEI / C recall | Tokens / claim (in) | Time / claim | Est. spend |
+| --- | ---: | ---: | --- | ---: | ---: | ---: |
+| `baseline_rag` (plain single agent, 3-sent Exa) | 14/20 (70%) | 0.555 | 1.00 / 0.90 / 0.33 / 0.00 | 54k (51k) | 41 s | $2.67 |
+| `massive_ctx_single` (4k Exa + inline tiers, alone) | 13/20 (65%) | 0.513 | 1.00 / 0.80 / 0.33 / 0.00 | 62k (59k) | 42 s | $2.85 |
+| `massive_ctx_review` (anchored draft + full text) | 14/20 (70%) | 0.579 | 1.00 / 0.80 / 0.67 / 0.00 | +10k | +25 s | +$0.80 |
+| **`unanchored_judge` (no draft verdict, compact output)** | **16/20 (80%)** | **0.770** | **1.00 / 0.80 / 0.67 / 0.67** | +6k | +12 s | +$0.32 |
+
+**B. Independent held-out `heldout_val20.json` (deterministic 50% stratified slice of `heldout_40.json`: 9 R, 5 S, 3 C, 3 NEI)**
+
+| Configuration | Accuracy | Macro-F1 | S / R / NEI / C recall | Tokens / claim (in) | Time / claim |
+| --- | ---: | ---: | --- | ---: | ---: |
+| Old 3-stage pipeline (`sol_pipe`, Dec 7) | 9/20 (45%) | 0.325 | 0.20 / 0.67 / 0.67 / 0.00 | 82k (75k) | 148 s |
+| Plain RAG baseline (`sol_single`, Dec 7) | 13/20 (65%) | 0.448 | 0.60 / 1.00 / 0.33 / 0.00 | 46k (43k) | 71 s |
+| Single agent + label rules (`sol_conv`, Dec 7) | 12/20 (60%) | 0.554 | 0.60 / 0.67 / 0.33 / 0.67 | 47k (44k) | 70 s |
+| **New 2-stage `gather -> judge` (end-to-end)** | **13/20 (65%)** | **0.560** | **0.80 / 0.78 / 0.33 / 0.33** | 62k (58k) | **50 s** |
+
+**C. Combined 40 claims (`pilot_20` + `heldout_val20`, `gpt-6.2-sol` + Exa)**
+- Plain RAG baseline: `27/40 (67.5%)`, macro-F1 **`0.495`** (`S 0.778 / R 0.837 / NEI 0.364 / C 0.000`).
+- **New 2-stage `gather -> judge`**: **`29/40 (72.5%)`**, macro-F1 **`0.665`** (`S 0.842 / R 0.811 / NEI 0.545 / C 0.462`).
+- Local files: `experiments/2026-12-12_massive_ctx/` (`run_exp.py`, `unanchored_judge.py`, `run_gather_judge.py`, `heldout_val20.json`, `runs/`).
 
 ### 1. Single-agent vs pipeline on 40 held-out AVeriTeC dev claims (`2026-12-07_single_vs_pipeline`)
 

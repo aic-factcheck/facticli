@@ -5,13 +5,13 @@ Claim extractor live at https://facticli.dyn.cloud.e-infra.cz/extract. How the f
 
 `facticli` is a pip-installable Python CLI for agentic claim verification with OpenAI-compatible inference APIs.
 
-It restructures key ideas from `~/PhD/aic_averitec` (claim decomposition, evidence gathering, verdict synthesis) into a modular command-line multi-agent workflow with:
-- open web search,
-- orchestrated parallel subroutines,
-- final veracity verdict + justification,
-- explicit source output.
+It restructures key ideas from `~/PhD/aic_averitec` into a lean, command-line two-stage fact-checking harness (`gather -> judge`) with:
+- massive-context web search with inline authority tiers,
+- neutral single-context evidence gathering (no lossy sub-check splitting),
+- unanchored full-context judging directly over raw retrieved passages,
+- explicit source provenance and usage accounting.
 
-The pipeline is three model stages (`plan`, `research`, `judge`), each a markdown prompt written as a lane contract, with deterministic code between them: source authority tiers, a fact-checker blocklist and claim-date cutoff, a provenance label on every cited source, a hard search cap, a wrap-up call at the turn limit, and usage accounting that counts failed attempts. The code is deliberately small (a 2026-11 simplification removed the review loop, the single-agent baseline, token/retry budgets, citation health checks, and config profiles; see `TODO.md`).
+The pipeline is two model stages (`gather`, `judge`), each a markdown prompt written as a lane contract, with deterministic code between them: source authority tiers (also attached inline to search results), a fact-checker blocklist and claim-date cutoff, a provenance label on every cited source, a hard search cap, a wrap-up call at the turn limit, full retrieved passages forwarded from the retrieval journal to the judge without draft-verdict anchoring, and usage accounting that counts failed attempts. See [experiments/README.md](experiments/README.md) for measurements showing why the two-stage massive-context architecture beats both the earlier three-stage split and a plain single-agent RAG baseline.
 
 ## 📦 Install
 
@@ -101,13 +101,7 @@ facticli check \
   "The Eiffel Tower was built in 1889 for the World's Fair."
 ```
 
-Show the generated plan:
-
-```bash
-facticli check --show-plan "The Eiffel Tower was built in 1889 for the World's Fair."
-```
-
-Stream plan and per-check progress while the run executes:
+Stream gather and judge progress while the run executes:
 
 ```bash
 facticli check --stream-progress "The Eiffel Tower was built in 1889 for the World's Fair."
@@ -119,12 +113,12 @@ Show token usage, cache hit rate, and per-stage stats:
 facticli check --show-usage "The Eiffel Tower was built in 1889 for the World's Fair."
 ```
 
-Route stages to different models or reasoning efforts (cheap research, frontier judge):
+Route stages to different models or reasoning efforts (cheap gather, frontier judge):
 
 ```bash
 facticli check \
-  --stage-model research=gpt-5-mini --stage-model judge=gpt-5.4 \
-  --stage-effort research=low --stage-effort judge=high \
+  --stage-model gather=gpt-5-mini --stage-model judge=gpt-5.4 \
+  --stage-effort gather=low --stage-effort judge=high \
   "The Eiffel Tower was built in 1889 for the World's Fair."
 ```
 
@@ -346,7 +340,7 @@ facticli [--debug] <command>
 facticli check [--model MODEL] [--base-url BASE_URL]
                [--stage-model STAGE=MODEL ...] [--stage-effort STAGE=EFFORT ...]
                [--model-retries N] [--service-tier {auto,default,flex,priority}]
-               [--max-checks N] [--parallel N]
+               [--max-checks N]
                [--search-provider {openai,brave,exa}]
                [--search-results N] [--search-context-size {low,medium,high}]
                [--tool-call-budget N] [--search-cache-dir DIR]
@@ -354,7 +348,7 @@ facticli check [--model MODEL] [--base-url BASE_URL]
                [--image PATH_OR_URL ...] [--image-url-base URL]
                [--[no-]reverse-image-search]
                [--artifacts-dir DIR]
-               [--show-plan] [--show-usage] [--stream-progress]
+               [--show-usage] [--stream-progress]
                [--json] [--include-artifacts]
                "<claim>"
 
@@ -368,10 +362,10 @@ facticli skills [--show NAME]
 ```
 
 Validation notes:
-- `--max-checks`, `--parallel`, `--max-claims`, and `--tool-call-budget` must be integers `>= 1`; `--model-retries` must be `>= 0`.
-- `--search-results` must be an integer in `1..20`; it is the result count the brave and exa tools use when the model does not ask for one.
+- `--max-checks`, `--max-claims`, and `--tool-call-budget` must be integers `>= 1`; `--model-retries` must be `>= 0`.
+- `--search-results` must be an integer in `1..20` (default `6`); it is the result count the brave and exa tools use when the model does not ask for one.
 - `--search-cache-dir` needs `--search-provider brave` or `exa`.
-- `--stage-model` / `--stage-effort` take `STAGE=VALUE` with stages `plan`, `research`, `judge`, `extract_claims`; efforts are `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (the provider decides which a model accepts).
+- `--stage-model` / `--stage-effort` take `STAGE=VALUE` with stages `gather`, `judge`, `extract_claims`; efforts are `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (the provider decides which a model accepts).
 - For `extract-claims`, provide either positional `text` or `--from-file`, but not both; with `--image`, the text may be left out.
 - `--image` takes a local file or an http(s) URL; an image that is missing, over 20 MB, or not JPEG, PNG, WebP, or GIF exits with code 2 before any model call.
 - Reverse image search runs by default when a claim image has a public URL, and then needs `SERPER_API_KEY` and `EXA_API_KEY` (exit 2 without them; `--no-reverse-image-search` skips it). `--reverse-image-search` warns when no image has a public URL.
@@ -383,26 +377,19 @@ Validation notes:
 ```mermaid
 flowchart TD
   claim(["Claim<br/>+ optional claim date and images"])
-  plan["<b>1. Plan</b><br/>split the claim into up to 4 independent checks,<br/>each with search queries and 'done when' criteria"]
-  subgraph research["<b>2. Research</b>: one agent per check, run in parallel"]
-    direction LR
-    r1["check A<br/>web search -> finding"]
-    r2["check B<br/>web search -> finding"]
-    r3["check ...<br/>web search -> finding"]
-  end
-  judge["<b>3. Judge</b><br/>weighs every finding and source,<br/>argues the other side, picks a verdict"]
+  gather["<b>1. Gather</b><br/>one massive-context agent searches broadly and adversarially;<br/>returns neutral aspect notes and verbatim snippets (no verdict)"]
+  judge["<b>2. Judge</b><br/>reads full raw retrieved passages + tiers + provenance<br/>without draft-verdict anchoring; argues other side, picks verdict"]
   report(["<b>Report</b><br/>verdict, confidence, justification citing S1..Sn,<br/>findings, sources with tier and provenance"])
 
-  claim --> plan --> research --> judge --> report
+  claim --> gather --> judge --> report
 ```
 
-Three model roles (planner, researcher, judge), each a separate prompt in `src/facticli/prompts/`. Only the researcher can search. A claim's images go to all three (see [Images](#images)). Everything between the model calls is deterministic code: it never asks a model to check another model's work when a comparison can do it.
+Two model roles (`gather`, `judge`), each a separate prompt in `src/facticli/prompts/`. Only the gatherer can search. A claim's images go to both (see [Images](#images)). Everything between the model calls is deterministic code: it never asks a model to check another model's work when a comparison can do it.
 
 | Stage | What the model does | What the code does around it (no model) |
 | --- | --- | --- |
-| 1. Plan | Splits the claim into checks, each a question with search queries and acceptance criteria. | Caps checks (4) and queries (5); falls back to one direct check if the plan is empty. |
-| 2. Research | Searches the web for one check and writes a finding: `supports` / `refutes` / `mixed` / `insufficient`, with quoted sources. | Runs checks in parallel with a timeout and one retry. Records every search result in a journal, refuses searches past the cap, labels each cited source by provenance and authority tier, and removes sources from blocked domains or published after the claim date. |
-| 3. Judge | Reads findings grouped by signal and a numbered source table, writes the strongest counter-argument, then the verdict. | Keeps the researchers' findings as the record, labels sources the judge added itself, flags cited ids that do not exist. |
+| 1. Gather | Searches the web in one coherent context (broadly, then adversarially) and returns neutral aspect findings and verbatim source snippets — no verdict. | Tags every search result with its authority tier, records full retrieved passages in a journal, refuses searches past the cap, wraps up at the turn limit, labels cited sources by provenance and tier, and drops blocked or post-cutoff sources. |
+| 2. Judge | Reads the full raw retrieved passages (`S1..Sn`), authority tiers, and provenance without any draft verdict; writes the strongest counter-argument, then a compact `VerdictSynthesis`. | Attaches the grounded, tiered findings and sources authoritatively and flags any cited `[S#]` ids that do not exist. |
 
 Verdicts: `Supported`, `Refuted`, `Not Enough Evidence`, `Conflicting Evidence/Cherrypicking`.
 
@@ -412,40 +399,34 @@ Defaults are shown in brackets.
 
 ```mermaid
 flowchart TD
-  entry["<b>facticli check</b> or the AVeriTeC batch runner"] --> cfg["Flags + environment<br/>check API keys, build the three stages"]
-  cfg --> ctx["<b>Open the run</b><br/>constraints: blocked domains, evidence cutoff = claim date,<br/>reference date = claim date or today<br/>claim images (sent to every stage after the payload)<br/>usage ledger; 429/5xx/timeouts retried by the client [3]"]
-  ctx --> planner
+  entry["<b>facticli check</b> or the AVeriTeC batch runner"] --> cfg["Flags + environment<br/>check API keys, build gather + judge stages"]
+  cfg --> ctx["<b>Open the run</b><br/>constraints: blocked domains, evidence cutoff = claim date,<br/>reference date = claim date or today<br/>claim images (sent to both stages after the payload)<br/>usage ledger; 429/5xx/timeouts retried by the client [3]"]
+  ctx --> attempt
 
-  subgraph PLAN["1. Plan"]
-    planner["Planner model<br/>claim, max checks [4]"] --> pnorm["Normalize: at most 4 checks, 5 queries each<br/>empty plan: one direct check"]
-  end
-
-  pnorm --> fan["One task per check<br/>at most 4 at once [--parallel]"]
-
-  subgraph RES["2. Research, for each check"]
-    fan --> attempt["Attempt [up to 2, 600 s each]<br/>with a fresh retrieval journal"]
-    attempt --> rmodel["Researcher model<br/>payload: reference date, claim, check, criteria,<br/>search budget [8], cutoff and blocklist"]
-    rmodel <-->|"tool calls"| tool["Search tool<br/>brave / exa: date cutoff sent, blocked domains dropped,<br/>results and text recorded in the journal,<br/>refused past the cap [16], optional record/replay cache<br/>openai hosted [default]: consulted URLs recorded<br/>reverse image search [on for images with a public URL]: Lens matches,<br/>dated through Exa, undated or later pages dropped under a cutoff"]
-    rmodel -->|"turn limit [10]"| wrap["Wrap-up: one call with tools off,<br/>answer from what was found"]
-    rmodel --> outcome{"outcome"}
+  subgraph GATHER["1. Gather"]
+    attempt["Attempt [up to 2, 600 s each]<br/>with a fresh retrieval journal"]
+    attempt --> gmodel["Gatherer model (neutral, no verdict)<br/>payload: reference date, claim, search budget [8],<br/>max aspects [4], cutoff and blocklist"]
+    gmodel <-->|"tool calls"| tool["Search tool<br/>exa / brave: 4000-char highlights, inline authority tiers,<br/>date cutoff + blocklist, full text recorded in journal,<br/>refused past cap [16], optional record/replay cache<br/>openai hosted [default]: consulted URLs recorded<br/>reverse image search [on for images with public URL]"]
+    gmodel -->|"turn limit [10]"| wrap["Wrap-up: one call with tools off,<br/>return evidence gathered so far"]
+    gmodel --> outcome{"outcome"}
     wrap --> outcome
-    outcome -->|"finding"| ground["Reset fields the model may not set<br/>label sources: quote_matched / url_matched / unmatched<br/>tier sources: primary ... user_generated<br/>drop blocked or too-recent sources"]
+    outcome -->|"evidence"| ground["Reset harness-only fields<br/>label sources: quote_matched / url_matched / unmatched<br/>tier sources: primary ... user_generated<br/>drop blocked or too-recent sources<br/>pull full raw retrieved_text per S1..Sn from journal"]
     outcome -->|"error"| kind{"error kind"}
     kind -->|"timeout, invalid output, network:<br/>next attempt"| attempt
-    kind -->|"bad request, refusal,<br/>or attempts used up"| failed["finding: failed<br/>(a missing observation, not evidence)"]
+    kind -->|"bad request, refusal,<br/>or attempts used up"| failed["failed finding<br/>(missing observation, not evidence)"]
     kind -->|"fatal: rejected key, no quota, unknown model"| abort(["Abort the whole run<br/>batch runner: exit 3"])
   end
 
-  ground --> findings["Findings, in plan order<br/>cut-short ones carry stop_reason"]
-  failed --> findings
+  ground --> judge
+  failed --> judge
 
-  subgraph JUDGE["3. Judge"]
-    findings --> judge["Judge model<br/>payload: reference date, findings grouped by signal,<br/>source table S1..Sn with snippets and tiers,<br/>failed checks listed as missing"] --> jpost["Researchers' findings stay the record<br/>sources the judge added: unmatched<br/>merge, deduplicate, tier sources<br/>cited ids with no source: reported"]
+  subgraph JUDGE["2. Judge (unanchored, full context)"]
+    judge["Judge model (no tools, no draft verdict)<br/>payload: reference date, S1..Sn with full retrieved_text,<br/>tiers, unmatched flags, investigation gaps"] --> jpost["Attach authoritative grounded findings + sources<br/>flag cited [S#] ids outside source table"]
   end
 
   jpost --> post["<b>Close the run</b><br/>usage of every attempt, including failed ones<br/>retrieval summary, artifacts saved [--artifacts-dir]"] --> out{"output"}
   out -->|"text"| txt["Report with tiers, provenance labels,<br/>cut-short and failed markers<br/>[--show-usage: tokens, cache, retrieval]"]
-  out -->|"--json"| js["Report JSON<br/>[--include-artifacts: plan, findings, artifacts]"]
+  out -->|"--json"| js["Report JSON<br/>[--include-artifacts: findings, artifacts]"]
 ```
 
 How to read the labels in the report:
@@ -463,12 +444,12 @@ Inference: one OpenAI Agents SDK path for every OpenAI-compatible endpoint (`OPE
 
 ```text
 src/facticli/
-  pipeline.py          # plan -> parallel research -> judge; claim extraction; artifacts
+  pipeline.py          # gather -> unanchored full-context judge; claim extraction; artifacts
   llm.py               # the only Agents SDK code: client setup, search tools, StageRunner (usage hooks, wrap-up call)
-  payloads.py          # stage inputs as pure functions (grouped judge payload, source table)
+  payloads.py          # stage inputs as pure functions (gather, full-context judge, extraction)
   config.py            # runtime config dataclasses and stage routing
   core/
-    contracts.py       # typed plan/finding/report/extraction contracts (status, tiers, grounding, criteria, counter-argument)
+    contracts.py       # typed gather/finding/verdict/report/extraction contracts
     normalize.py       # deterministic normalization helpers
     artifacts.py       # run artifact schemas (error kinds, stage models, retrieval receipts)
     errors.py          # error taxonomy (ErrorKind, classify_exception, is_fatal)
@@ -482,14 +463,14 @@ src/facticli/
     images.py          # claim images: loading, format check, per-run image context
   cli.py               # command-line interface
   check_options.py     # flags, validators, env checks, and runtime config shared by `check` and the AVeriTeC runner
-  brave_search.py, exa_search.py  # search tools (bounded output, journaled, capped)
+  brave_search.py, exa_search.py  # search tools (bounded 4k output, inline tiers, journaled, capped)
   reverse_image_search.py  # Lens matches for a claim image, dated through Exa, same controls as search
   skills.py            # skill registry + frontmatter-aware prompt loading
   artifacts_audit.py   # leakage / robustness / evidence-ablation audit over persisted runs
   averitec_submission.py, averitec_eval.py, eval/  # AVeriTeC batch runner, scorer, Ev2R, consistency
   web/                 # optional FastAPI GUI for claim extraction
   prompts/             # skill prompts as lane contracts with frontmatter
-    plan.md  research.md  judge.md  extract_claims.md
+    gather.md  judge.md  extract_claims.md
 ```
 
 Benchmark measurements and research pointers are summarized in [experiments/README.md](experiments/README.md) (raw runs under `experiments/` are gitignored).
