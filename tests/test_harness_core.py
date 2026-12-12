@@ -12,9 +12,10 @@ from facticli.core.contracts import (
     AspectFinding,
     FactCheckReport,
     FindingStatus,
-    InvestigationPlan,
+    GatheredEvidence,
     SourceEvidence,
     SourceTier,
+    VerdictSynthesis,
 )
 from facticli.core.errors import (
     FATAL_KINDS,
@@ -43,13 +44,14 @@ class ContractSchemaTests(unittest.TestCase):
         self.assertNotIn("status", finding_props)
         self.assertNotIn("failure_reason", finding_props)
         self.assertNotIn("stop_reason", finding_props)
-        source_props = AgentOutputSchema(AspectFinding).json_schema()["$defs"]["SourceEvidence"]["properties"]
+        source_props = AgentOutputSchema(GatheredEvidence).json_schema()["$defs"]["SourceEvidence"]["properties"]
         for hidden in ("tier", "grounding"):
             self.assertNotIn(hidden, source_props)
-        self.assertIn("acceptance_criteria", AgentOutputSchema(InvestigationPlan).json_schema()["$defs"]["VerificationCheck"]["properties"])
-        report_props = AgentOutputSchema(FactCheckReport).json_schema()["properties"]
-        self.assertIn("counter_argument", report_props)
-        self.assertIn("evidence_gaps", report_props)
+        synth_props = AgentOutputSchema(VerdictSynthesis).json_schema()["properties"]
+        self.assertIn("counter_argument", synth_props)
+        self.assertIn("evidence_gaps", synth_props)
+        self.assertNotIn("findings", synth_props)
+        self.assertNotIn("sources", synth_props)
 
     def test_defaults_keep_old_payloads_valid(self):
         finding = AspectFinding.model_validate(
@@ -70,6 +72,8 @@ class SourceTierTests(unittest.TestCase):
         cases = {
             "https://www.czso.cz/csu/czso/home": SourceTier.PRIMARY,
             "https://data.gov.uk/dataset/x": SourceTier.PRIMARY,
+            "https://www.gov.uk/government/consultations/x": SourceTier.PRIMARY,
+            "https://gov.cz/obcan": SourceTier.PRIMARY,
             "https://ec.europa.eu/eurostat/web": SourceTier.PRIMARY,
             "https://www.nature.com/articles/1": SourceTier.PRIMARY,
             "https://something.gov.au/report": SourceTier.PRIMARY,

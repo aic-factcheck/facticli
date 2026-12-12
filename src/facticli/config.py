@@ -5,11 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 # Stage names accepted by per-stage model / reasoning-effort routing.
-STAGE_NAMES: tuple[str, ...] = ("plan", "research", "judge", "extract_claims")
+STAGE_NAMES: tuple[str, ...] = ("gather", "judge", "extract_claims")
 # Superset of what reasoning models accept. Which values a given model honours
 # is the provider's call; an unsupported one fails the request (bad_request).
 REASONING_EFFORTS: tuple[str, ...] = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
-# The search tools refuse calls beyond this multiple of the budget a researcher
+# The search tools refuse calls beyond this multiple of the budget the gatherer
 # is told to plan for. Models run a call or two past a stated budget, and
 # refusing those costs evidence (measurements in TODO.md), so the cap only
 # stops runaway loops.
@@ -45,22 +45,21 @@ class InferenceConfig:
 
 @dataclass(frozen=True)
 class FactCheckRuntimeConfig(InferenceConfig):
-    """Configuration of one plan -> research -> judge run."""
+    """Configuration of one gather -> judge run."""
     max_checks: int = 4
-    max_parallel_research: int = 4
     search_context_size: str = "high"
     search_provider: str = "openai"
-    search_results_per_query: int = 5
-    max_search_queries_per_check: int = 5
+    search_results_per_query: int = 6
     research_timeout_seconds: float = 600.0
     research_retry_attempts: int = 1
-    max_tool_output_chars: int = 12000
-    max_chars_per_result_field: int = 1500
+    max_tool_output_chars: int = 24000
+    max_chars_per_result_field: int = 4000
+    max_judge_source_chars: int = 6000
     block_fact_checkers: bool = False
     blocked_domains: tuple[str, ...] = ()
     tool_call_budget: int = 8
     search_cache_dir: str | None = None
-    # Give the researcher a reverse image search tool (Serper Lens, dated through Exa).
+    # Give the gatherer a reverse image search tool (Serper Lens, dated through Exa).
     reverse_image_search: bool = False
 
 

@@ -24,9 +24,9 @@ from facticli.core.contracts import (
     ClaimExtractionResult,
     EvidenceSignal,
     FactCheckReport,
-    InvestigationPlan,
+    GatheredEvidence,
     VeracityVerdict,
-    VerificationCheck,
+    VerdictSynthesis,
 )
 from facticli.core.images import ImageError, load_image, load_images, public_url_for, sniff_mime_type
 from facticli.llm import stage_input
@@ -102,12 +102,12 @@ class ModelInputTests(unittest.TestCase):
         self.assertTrue(parts[4]["image_url"].startswith("data:image/png;base64,"))
 
     def test_the_images_block_sits_after_the_claim_and_only_when_there_are_images(self):
-        payload = {"reference_date": "2020-01-01", "claim": "c", "check": {}}
+        payload = {"reference_date": "2020-01-01", "claim": "c", "requirements": {}}
         self.assertIs(with_images(payload, None), payload)
-        block = images_payload("research", ["image_1", "image_2"], searchable_ids=["image_2"])
-        self.assertEqual(list(with_images(payload, block)), ["reference_date", "claim", "images", "check"])
+        block = images_payload("gather", ["image_1", "image_2"], searchable_ids=["image_2"])
+        self.assertEqual(list(with_images(payload, block)), ["reference_date", "claim", "images", "requirements"])
         self.assertEqual(block["reverse_image_search"]["image_ids"], ["image_2"])
-        self.assertNotIn("reverse_image_search", images_payload("research", ["image_1"]))
+        self.assertNotIn("reverse_image_search", images_payload("gather", ["image_1"]))
         self.assertEqual(list(with_images({"input_text": "t", "requirements": {}}, block))[1], "images")
 
 
@@ -122,47 +122,44 @@ class _Stage:
         return output, False
 
 
-def _checker(**config) -> tuple[FactChecker, _Stage, _Stage, _Stage]:
-    plan = InvestigationPlan(
-        claim="c",
-        checks=[VerificationCheck(aspect_id="a", question="Q?", rationale="r", search_queries=["q"])],
-    )
+def _checker(**config) -> tuple[FactChecker, _Stage, _Stage]:
     finding = AspectFinding(aspect_id="a", question="Q?", signal=EvidenceSignal.REFUTES, summary="s", confidence=0.9)
-    report = FactCheckReport(claim="c", verdict=VeracityVerdict.REFUTED, verdict_confidence=0.9, justification="j")
-    planner, researcher, judge = _Stage(plan), _Stage(finding), _Stage(report)
+    gathered = GatheredEvidence(findings=[finding], sources=[])
+    synthesis = VerdictSynthesis(verdict=VeracityVerdict.REFUTED, verdict_confidence=0.9, justification="j", counter_argument="ca")
+    gatherer, judge = _Stage(gathered), _Stage(synthesis)
     checker = FactChecker(
-        FactCheckRuntimeConfig(research_timeout_seconds=0, **config), planner=planner, researcher=researcher, judge=judge
+        FactCheckRuntimeConfig(research_timeout_seconds=0, **config), gatherer=gatherer, judge=judge
     )
-    return checker, planner, researcher, judge
+    return checker, gatherer, judge
 
 
 class PipelineImageTests(unittest.IsolatedAsyncioTestCase):
     async def test_every_stage_sees_the_images_and_is_told_how_to_use_them(self):
         with tempfile.TemporaryDirectory() as tmp:
             images = load_images([_write(tmp, "a.jpg", JPEG)])
-        checker, planner, researcher, judge = _checker()
+        checker, gatherer, judge = _checker()
         run = await checker.check_claim("c", images=images)
 
-        for stage, name in ((planner, "plan"), (researcher, "research"), (judge, "judge")):
+        for stage, name in ((gatherer, "gather"), (judge, "judge")):
             payload, sent = stage.calls[0]
             self.assertEqual(sent, tuple(images))
             self.assertEqual(payload["images"]["ids"], ["image_1"])
             self.assertEqual(payload["images"]["instruction"], IMAGE_NOTICES[name])
-        self.assertNotIn("reverse_image_search", researcher.calls[0][0]["images"])  # tool not enabled
+        self.assertNotIn("reverse_image_search", gatherer.calls[0][0]["images"])  # tool not enabled
         self.assertEqual([image.image_id for image in run.artifacts.images], ["image_1"])
 
     async def test_reverse_image_search_is_offered_for_images_with_a_public_url(self):
         with tempfile.TemporaryDirectory() as tmp:
             images = load_images([_write(tmp, "a.jpg", JPEG), _write(tmp, "b.jpg", JPEG)])
         images[1] = images[1].model_copy(update={"public_url": "https://host.example/b.jpg"})
-        checker, _, researcher, _ = _checker(reverse_image_search=True)
+        checker, gatherer, _ = _checker(reverse_image_search=True)
         await checker.check_claim("c", images=images)
-        self.assertEqual(researcher.calls[0][0]["images"]["reverse_image_search"]["image_ids"], ["image_2"])
+        self.assertEqual(gatherer.calls[0][0]["images"]["reverse_image_search"]["image_ids"], ["image_2"])
 
     async def test_a_text_only_claim_sends_no_images_block(self):
-        checker, planner, researcher, judge = _checker(reverse_image_search=True)
+        checker, gatherer, judge = _checker(reverse_image_search=True)
         await checker.check_claim("c")
-        for stage in (planner, researcher, judge):
+        for stage in (gatherer, judge):
             self.assertNotIn("images", stage.calls[0][0])
             self.assertEqual(stage.calls[0][1], ())
 

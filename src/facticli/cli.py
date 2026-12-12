@@ -62,11 +62,6 @@ def build_parser() -> argparse.ArgumentParser:
     _add_image_arg(check_parser, "Image that is part of the claim")
     add_fact_check_args(check_parser)
     check_parser.add_argument(
-        "--show-plan",
-        action="store_true",
-        help="Print the generated verification plan in text mode.",
-    )
-    check_parser.add_argument(
         "--show-usage",
         action="store_true",
         help="Print token usage, cache hit rate, and per-stage stats in text mode.",
@@ -79,12 +74,12 @@ def build_parser() -> argparse.ArgumentParser:
     check_parser.add_argument(
         "--include-artifacts",
         action="store_true",
-        help="When used with --json, include plan, findings, and run artifacts.",
+        help="When used with --json, include findings and run artifacts.",
     )
     check_parser.add_argument(
         "--stream-progress",
         action="store_true",
-        help="Stream plan and per-check progress updates to stderr while the run executes.",
+        help="Stream gather and judge progress updates to stderr while the run executes.",
     )
 
     extract_parser = subparsers.add_parser(
@@ -157,18 +152,11 @@ async def run_check_command(args: argparse.Namespace) -> int:
         if images:
             payload["images"] = [image.model_dump() for image in images]
         if args.include_artifacts:
-            payload["plan"] = run.plan.model_dump()
             payload["findings"] = [finding.model_dump() for finding in run.findings]
             payload["artifacts"] = run.artifacts.model_dump()
         print(json.dumps(payload, indent=2, ensure_ascii=False))
     else:
-        print(
-            format_run_text(
-                run,
-                show_plan=args.show_plan,
-                show_usage=args.show_usage,
-            )
-        )
+        print(format_run_text(run, show_usage=args.show_usage))
 
     return 0
 

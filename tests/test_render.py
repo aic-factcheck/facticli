@@ -2,23 +2,21 @@ from __future__ import annotations
 
 import unittest
 
-from facticli.pipeline import FactCheckRun
 from facticli.core.artifacts import RunArtifacts
 from facticli.core.contracts import (
     AspectFinding,
     EvidenceSignal,
     FactCheckReport,
     FindingStatus,
-    InvestigationPlan,
     SourceEvidence,
     SourceGrounding,
     SourceTier,
     StopReason,
     VeracityVerdict,
-    VerificationCheck,
 )
 from facticli.core.retrieval import RetrievalSummary
 from facticli.core.usage import UsageSummary
+from facticli.pipeline import FactCheckRun
 from facticli.render import format_run_text
 
 
@@ -41,23 +39,21 @@ class RenderTests(unittest.TestCase):
             findings=findings, sources=[source],
         )
         artifacts = RunArtifacts(
-            claim="c", normalized_claim="c", stage_models={"plan": "m", "judge": "big"},
+            claim="c", normalized_claim="c", stage_models={"gather": "m", "judge": "big"},
             duration_seconds=12.3,
-            usage_summary=UsageSummary(requests=5, input_tokens=1000, cached_input_tokens=250, output_tokens=200, total_tokens=1200, cache_hit_rate=0.25, per_stage={"plan": {"total_tokens": 300, "calls": 1, "llm_seconds": 2.0}}),
+            usage_summary=UsageSummary(requests=5, input_tokens=1000, cached_input_tokens=250, output_tokens=200, total_tokens=1200, cache_hit_rate=0.25, per_stage={"gather": {"total_tokens": 900, "calls": 1, "llm_seconds": 2.0}}),
         )
-        plan = InvestigationPlan(claim="c", checks=[VerificationCheck(aspect_id="a", question="Qa", rationale="r", search_queries=["q"], acceptance_criteria=["done when x"])])
-        return FactCheckRun(claim="c", plan=plan, findings=findings, report=report, artifacts=artifacts)
+        return FactCheckRun(claim="c", findings=findings, report=report, artifacts=artifacts)
 
-    def test_text_output_covers_new_fields(self):
-        text = format_run_text(self._run(), show_plan=True, show_usage=True)
+    def test_text_output_covers_fields(self):
+        text = format_run_text(self._run(), show_usage=True)
         self.assertIn("Counter-argument Considered", text)
         self.assertIn("Evidence Gaps", text)
-        self.assertIn("done when: done when x", text)
         self.assertIn("[b] failed | not an observation", text)
         self.assertIn("reason: timeout: TimeoutError", text)
         self.assertIn("[S1] Reuters (news, 2020-01-02)", text)
         self.assertIn("Run Stats", text)
-        self.assertIn("models: plan=m, judge=big", text)
+        self.assertIn("models: gather=m, judge=big", text)
         self.assertIn("cache hit rate 25%", text)
 
     def test_provenance_limits_and_wasted_tokens_are_visible(self):
@@ -72,7 +68,7 @@ class RenderTests(unittest.TestCase):
         run.artifacts.usage_summary = UsageSummary(
             requests=6, input_tokens=1000, cached_input_tokens=250, cache_write_tokens=400, output_tokens=200, total_tokens=1200,
             cache_hit_rate=0.25, failed_attempts=1, failed_attempt_tokens=300, wrap_up_calls=1,
-            per_stage={"research": {"total_tokens": 900, "calls": 3, "llm_seconds": 4.0, "failed_attempts": 1, "failed_attempt_tokens": 300}},
+            per_stage={"gather": {"total_tokens": 900, "calls": 3, "llm_seconds": 4.0, "failed_attempts": 1, "failed_attempt_tokens": 300}},
         )
         text = format_run_text(run, show_usage=True)
         self.assertIn("[S1] Reuters (news, 2020-01-02, quote found in retrieved text)", text)
@@ -80,7 +76,7 @@ class RenderTests(unittest.TestCase):
         self.assertIn("[S3] Blog (news, 2020-01-02, NOT in search results)", text)
         self.assertIn("[a] supports | confidence 0.90 | cut short at the turn limit", text)
         self.assertIn("250 cached, 400 cache writes,", text)
-        self.assertIn("research: 900 tokens, 3 call(s), 4.0s, 1 failed attempt(s) costing 300 tokens", text)
+        self.assertIn("gather: 900 tokens, 3 call(s), 4.0s, 1 failed attempt(s) costing 300 tokens", text)
         self.assertIn("wrap-up calls at the turn limit: 1", text)
         self.assertIn(
             "retrieval: 5 search(es), 1 page(s) opened, 12 distinct URL(s), 2 served from cache, 1 refused at the cap, 1 failed", text
@@ -91,7 +87,6 @@ class RenderTests(unittest.TestCase):
     def test_usage_hidden_by_default(self):
         text = format_run_text(self._run())
         self.assertNotIn("Run Stats", text)
-        self.assertNotIn("Plan", text.split("Findings")[0].split("Justification")[1])
 
 
 if __name__ == "__main__":

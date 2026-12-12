@@ -451,7 +451,7 @@ def classify_source_tier(url: str) -> SourceTier:
     matches = [(domain, tier) for domains, tier in _NAMED_TIERS for domain in domains if _host_matches(host, domain)]
     if matches:
         return max(matches, key=lambda match: len(match[0]))[1]
-    if host.endswith(PRIMARY_SUFFIXES):
+    if ("." + host).endswith(PRIMARY_SUFFIXES):
         return SourceTier.PRIMARY
     return SourceTier.OTHER
 

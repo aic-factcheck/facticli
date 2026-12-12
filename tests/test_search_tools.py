@@ -72,6 +72,7 @@ class ResultCleaningTests(unittest.TestCase):
         self.assertEqual(clean_result_text(""), "")
         results = normalize_brave_results(BRAVE_PAYLOAD)
         self.assertEqual(results[0]["title"], "Eiffel Tower - Wikipedia")
+        self.assertEqual(results[0]["tier"], "reference")
         self.assertNotIn("<strong>", results[0]["description"])
         self.assertEqual(len(results[0]["extra_snippets"]), 3)
         self.assertEqual(normalize_brave_results({}), [])
@@ -231,10 +232,13 @@ class ExaSearchTests(unittest.IsolatedAsyncioTestCase):
             result = await self._search(handler, max_chars_per_field=200, default_count=7)
 
         body = bodies[0]
-        self.assertEqual((body["numResults"], body["type"]), (7, "fast"))
+        self.assertEqual(body["numResults"], 7)
+        self.assertEqual(body["type"], "fast")
+        self.assertEqual(body["contents"], {"highlights": {"maxCharacters": 4000}})
         self.assertEqual(body["endPublishedDate"], "2020-10-31T23:59:59.999Z")
         self.assertEqual(body["excludeDomains"], ["snopes.com"])  # path entries are filtered locally
         self.assertEqual(result["result_count"], 1)
+        self.assertEqual(result["results"][0]["tier"], "reference")
         self.assertEqual((result["blocked_result_count"], result["undated_result_count_removed"]), (1, 1))
         self.assertIn("chars omitted", result["results"][0]["snippet"])
         self.assertEqual([record.urls for record in journal.records], [[WIKI]])

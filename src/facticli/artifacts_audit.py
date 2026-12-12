@@ -78,22 +78,17 @@ def audit_run(artifacts: RunArtifacts) -> dict[str, Any]:
     post_date_final = sum(1 for source in final_sources if violates_date_cutoff(source.published_at, claim_date))
     undated_final = sum(1 for source in final_sources if not source.published_at)
 
-    raw_fact_checker = 0
-    removed = 0
+    gather = artifacts.gather
+    removed = len(gather.removed_sources)
     failed_checks = 0
     stop_reasons: dict[str, int] = {}
-    for check in artifacts.research_checks:
-        removed += len(check.removed_sources)
-        finding = check.finding
-        if finding is None:
-            continue
+    raw_fact_checker = sum(1 for source in gather.removed_sources if is_blocked_url(source.url, FACT_CHECK_DOMAINS))
+    for finding in gather.findings:
         if finding.status == FindingStatus.FAILED:
             failed_checks += 1
         elif finding.stop_reason is not None:
             stop_reasons[finding.stop_reason.value] = stop_reasons.get(finding.stop_reason.value, 0) + 1
-        raw_fact_checker += sum(
-            1 for source in [*finding.sources, *check.removed_sources] if is_blocked_url(source.url, FACT_CHECK_DOMAINS)
-        )
+        raw_fact_checker += sum(1 for source in finding.sources if is_blocked_url(source.url, FACT_CHECK_DOMAINS))
 
     tier_counts: dict[str, int] = {}
     for source in final_sources:
@@ -115,7 +110,7 @@ def audit_run(artifacts: RunArtifacts) -> dict[str, Any]:
         "post_claim_date_sources_in_final": post_date_final,
         "undated_sources_in_final": undated_final,
         "tier_counts": tier_counts,
-        "checks": len(artifacts.research_checks),
+        "checks": len(gather.findings),
         "failed_checks": failed_checks,
         "stop_reasons": stop_reasons,
         "total_tokens": usage.total_tokens if usage else None,
@@ -224,23 +219,22 @@ async def run_evidence_ablation(
     A verdict that survives without evidence was not evidence-driven; a high
     survival rate for Supported/Refuted means the judge answers from memory.
     """
-    from facticli.core.contracts import FactCheckReport
+    from facticli.core.contracts import VerdictSynthesis
     from facticli.llm import StageRunner, configure_client, resolve_endpoint
     from facticli.payloads import judge_payload
 
     inference = resolve_endpoint(requested_model=model, base_url=base_url)
     configure_client(inference, max_retries=2)
-    judge = StageRunner(name="veracity_judge", stage="judge", output_type=FactCheckReport, model=inference.model, max_turns=6)
+    judge = StageRunner(name="veracity_judge", stage="judge", output_type=VerdictSynthesis, model=inference.model, max_turns=6)
     semaphore = asyncio.Semaphore(max(1, workers))
 
     async def ablate(path: Path, artifacts: RunArtifacts) -> dict[str, Any]:
         report = artifacts.report_final
-        plan = artifacts.plan_normalized
-        if report is None or plan is None:
+        if report is None:
             return {"file": path.name, "skipped": True}
         async with semaphore:
             try:
-                ablated, _ = await judge.run(judge_payload(claim=artifacts.normalized_claim, plan=plan, findings=[]))
+                ablated, _ = await judge.run(judge_payload(claim=artifacts.normalized_claim, sources=[], retrieved_texts=[]))
             except Exception as exc:
                 return {"file": path.name, "error": f"{type(exc).__name__}: {exc}"}
         return {

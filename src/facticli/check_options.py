@@ -53,7 +53,7 @@ def add_inference_args(parser: argparse.ArgumentParser) -> None:
         help=(
             "Route one stage to a different model (repeatable). Stages: "
             + ", ".join(STAGE_NAMES)
-            + ". Example: --stage-model research=gpt-5-mini --stage-model judge=gpt-5.4"
+            + ". Example: --stage-model gather=gpt-5-mini --stage-model judge=gpt-5.4"
         ),
     )
     parser.add_argument(
@@ -64,7 +64,7 @@ def add_inference_args(parser: argparse.ArgumentParser) -> None:
         help=(
             "Reasoning effort per stage for reasoning models (repeatable). Efforts: "
             + ", ".join(REASONING_EFFORTS)
-            + ". Example: --stage-effort research=low --stage-effort judge=high"
+            + ". Example: --stage-effort gather=low --stage-effort judge=high"
         ),
     )
     parser.add_argument(
@@ -87,13 +87,12 @@ def add_inference_args(parser: argparse.ArgumentParser) -> None:
 def add_fact_check_args(parser: argparse.ArgumentParser) -> None:
     """Flags that configure one fact-check run (one claim)."""
     add_inference_args(parser)
-    parser.add_argument("--max-checks", type=positive_int, default=4, help="Maximum number of verification sub-checks.")
-    parser.add_argument("--parallel", type=positive_int, default=4, help="Maximum parallel research workers.")
+    parser.add_argument("--max-checks", type=positive_int, default=4, help="Maximum number of aspect findings to report.")
     parser.add_argument(
         "--search-provider",
         choices=list(SEARCH_PROVIDERS),
         default=os.getenv("FACTICLI_SEARCH_PROVIDER", "openai"),
-        help="Search backend for research stage (default: FACTICLI_SEARCH_PROVIDER or openai).",
+        help="Search backend for gather stage (default: FACTICLI_SEARCH_PROVIDER or openai).",
     )
     parser.add_argument(
         "--search-context-size",
@@ -104,10 +103,10 @@ def add_fact_check_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--search-results",
         type=search_results_int,
-        default=5,
+        default=6,
         dest="search_results_per_query",
         help=(
-            "Results per query when the model does not ask for a number (1-20, default 5); "
+            "Results per query when the model does not ask for a number (1-20, default 6); "
             "used by the brave and exa tools."
         ),
     )
@@ -116,7 +115,7 @@ def add_fact_check_args(parser: argparse.ArgumentParser) -> None:
         type=positive_int,
         default=8,
         help=(
-            "Searches a researcher is told to plan for per check (default: 8). The brave and exa "
+            "Searches the gatherer is told to plan for (default: 8). The brave and exa "
             "tools refuse calls beyond twice this number."
         ),
     )
@@ -156,7 +155,7 @@ def add_fact_check_args(parser: argparse.ArgumentParser) -> None:
         action=argparse.BooleanOptionalAction,
         default=None,
         help=(
-            "Reverse image search tool for the researcher: Google Lens via Serper, pages dated through Exa (needs "
+            "Reverse image search tool for the gatherer: Google Lens via Serper, pages dated through Exa (needs "
             "SERPER_API_KEY and EXA_API_KEY). On by default when a claim image has a public URL (an image URL, or a "
             "local file under --image-url-base); --no-reverse-image-search turns it off."
         ),
@@ -164,7 +163,7 @@ def add_fact_check_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--artifacts-dir",
         default=None,
-        help="Directory to persist the full run artifacts JSON (plan, findings, usage, receipts) for audits.",
+        help="Directory to persist the full run artifacts JSON (findings, usage, receipts) for audits.",
     )
 
 
@@ -233,7 +232,6 @@ def fact_check_config(args: argparse.Namespace, **extra: Any) -> FactCheckRuntim
         model_retry_attempts=args.model_retries,
         service_tier=getattr(args, "service_tier", None),
         max_checks=args.max_checks,
-        max_parallel_research=args.parallel,
         search_context_size=args.search_context_size,
         search_provider=args.search_provider,
         search_results_per_query=args.search_results_per_query,

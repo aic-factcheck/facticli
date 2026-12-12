@@ -6,7 +6,7 @@ from importlib.resources import files
 
 from pydantic import BaseModel
 
-from .core.contracts import AspectFinding, ClaimExtractionResult, FactCheckReport, InvestigationPlan
+from .core.contracts import ClaimExtractionResult, GatheredEvidence, VerdictSynthesis
 
 
 @dataclass(frozen=True)
@@ -28,9 +28,8 @@ class SkillSpec:
 
 
 SKILLS: dict[str, SkillSpec] = {
-    "plan": SkillSpec(name="plan", output_model=InvestigationPlan),
-    "research": SkillSpec(name="research", output_model=AspectFinding, uses_web_search=True),
-    "judge": SkillSpec(name="judge", output_model=FactCheckReport),
+    "gather": SkillSpec(name="gather", output_model=GatheredEvidence, uses_web_search=True),
+    "judge": SkillSpec(name="judge", output_model=VerdictSynthesis),
     "extract_claims": SkillSpec(name="extract_claims", output_model=ClaimExtractionResult),
 }
 

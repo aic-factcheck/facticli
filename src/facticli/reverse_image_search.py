@@ -30,6 +30,7 @@ from facticli.core.constraints import get_constraints, is_blocked_url
 from facticli.core.errors import SearchAuthError
 from facticli.core.retrieval import REVERSE_IMAGE, RetrievalRecord, get_journal, refuse_search_over_cap
 from facticli.core.search_cache import SearchCache
+from facticli.core.source_quality import classify_source_tier
 from facticli.core.truncation import UNTRUSTED_CONTENT_NOTICE, clean_result_text, truncate_search_results
 from facticli.exa_search import EXA_CONTENTS_URL, _request_exa, _tool_failure
 from facticli.core.images import get_image
@@ -202,6 +203,7 @@ async def run_reverse_image_search(
             {
                 "title": match["title"],
                 "url": match["url"],
+                "tier": classify_source_tier(match["url"]).value,
                 "site": match["site"],
                 "published": page.get("published"),
                 "author": page.get("author"),

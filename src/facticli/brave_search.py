@@ -13,11 +13,12 @@ from facticli.core.constraints import get_constraints, is_blocked_url
 from facticli.core.errors import SearchAuthError
 from facticli.core.retrieval import RetrievalRecord, get_journal, refuse_search_over_cap, search_error_result
 from facticli.core.search_cache import SearchCache
+from facticli.core.source_quality import classify_source_tier
 from facticli.core.truncation import UNTRUSTED_CONTENT_NOTICE, clean_result_text, truncate_search_results
 
-DEFAULT_MAX_CHARS_PER_FIELD = 1500
-DEFAULT_MAX_TOTAL_CHARS = 12000
-DEFAULT_RESULT_COUNT = 5
+DEFAULT_MAX_CHARS_PER_FIELD = 4000
+DEFAULT_MAX_TOTAL_CHARS = 24000
+DEFAULT_RESULT_COUNT = 6
 BRAVE_SEARCH_URL = "https://api.search.brave.com/res/v1/web/search"
 PROVIDER = "brave"
 
@@ -27,13 +28,15 @@ _RATE_LIMIT_RETRIES = 2
 
 
 def normalize_brave_results(payload: dict[str, Any]) -> list[dict[str, Any]]:
-    """Reduce a Brave response to the fields the researcher needs, with markup removed."""
+    """Reduce a Brave response to the fields the gatherer needs, with markup removed and tier attached."""
     normalized: list[dict[str, Any]] = []
     for item in payload.get("web", {}).get("results", []) or []:
+        url = str(item.get("url") or "")
         normalized.append(
             {
                 "title": clean_result_text(str(item.get("title") or "")),
-                "url": str(item.get("url") or ""),
+                "url": url,
+                "tier": classify_source_tier(url).value if url else None,
                 "description": clean_result_text(str(item.get("description") or "")),
                 "age": item.get("age"),
                 "page_age": item.get("page_age"),

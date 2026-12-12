@@ -2,33 +2,31 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-from .images import ClaimImage
-
 from .constraints import ResearchConstraints
-from .contracts import AspectFinding, FactCheckReport, InvestigationPlan, SourceEvidence, VerificationCheck
+from .contracts import AspectFinding, FactCheckReport, SourceEvidence, VerdictSynthesis
+from .images import ClaimImage
 from .retrieval import RetrievalRecord, RetrievalSummary
 from .usage import StageUsageEvent, UsageSummary
 
 
-class ResearchCheckArtifact(BaseModel):
-    """Debug artifact for one research check, including attempts and errors."""
-    check: VerificationCheck
+class GatherArtifact(BaseModel):
+    """Debug artifact for the gather stage, including attempts, errors, and retrieval receipts."""
     attempts: int = 0
     errors: list[str] = Field(default_factory=list)
     error_kinds: list[str] = Field(
         default_factory=list,
         description="ErrorKind value per failed attempt, aligned with `errors`.",
     )
-    finding: AspectFinding | None = None
+    findings: list[AspectFinding] = Field(default_factory=list)
     removed_sources: list[SourceEvidence] = Field(default_factory=list)
     retrieval: list[RetrievalRecord] = Field(
         default_factory=list,
-        description="Receipts for every search run or refused for this check, across attempts (no retrieved text).",
+        description="Receipts for every search run or refused during gathering, across attempts (no retrieved text).",
     )
 
 
 class RunArtifacts(BaseModel):
-    """Aggregated per-run artifacts used for inspection and replayability."""
+    """Aggregated per-run artifacts used for inspection and auditing."""
     claim: str
     normalized_claim: str
     claim_id: str | None = None
@@ -37,10 +35,8 @@ class RunArtifacts(BaseModel):
         description="The claim's images (id, source, type, size, hash, public URL); the image bytes are not stored.",
     )
     constraints: ResearchConstraints | None = None
-    plan_raw: InvestigationPlan | None = None
-    plan_normalized: InvestigationPlan | None = None
-    research_checks: list[ResearchCheckArtifact] = Field(default_factory=list)
-    report_raw: FactCheckReport | None = None
+    gather: GatherArtifact = Field(default_factory=GatherArtifact)
+    verdict_raw: VerdictSynthesis | None = None
     report_final: FactCheckReport | None = None
     started_at: str | None = None
     duration_seconds: float | None = None
@@ -48,7 +44,7 @@ class RunArtifacts(BaseModel):
     usage_summary: UsageSummary | None = None
     stage_models: dict[str, str] = Field(
         default_factory=dict,
-        description="Resolved model per stage when per-stage routing was used.",
+        description="Resolved model per stage.",
     )
     stage_efforts: dict[str, str] = Field(
         default_factory=dict,
@@ -62,12 +58,3 @@ class RunArtifacts(BaseModel):
         default_factory=list,
         description="[S#] numbers cited in the judge's prose that point at no row of the source table.",
     )
-
-    def get_or_create_check(self, check: VerificationCheck) -> ResearchCheckArtifact:
-        """Return existing check artifact by identity or create a new slot."""
-        for artifact in self.research_checks:
-            if artifact.check.aspect_id == check.aspect_id and artifact.check.question == check.question:
-                return artifact
-        artifact = ResearchCheckArtifact(check=check)
-        self.research_checks.append(artifact)
-        return artifact

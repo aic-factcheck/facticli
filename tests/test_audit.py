@@ -7,22 +7,20 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
-from facticli.config import FactCheckRuntimeConfig, parse_stage_assignments
 from facticli.artifacts_audit import aggregate, audit_run, load_artifacts, main as audit_main
 from facticli.cli import build_parser, run_skills_command
-from facticli.core.artifacts import ResearchCheckArtifact, RunArtifacts
+from facticli.config import FactCheckRuntimeConfig, parse_stage_assignments
+from facticli.core.artifacts import GatherArtifact, RunArtifacts
 from facticli.core.constraints import ResearchConstraints
 from facticli.core.contracts import (
     AspectFinding,
     EvidenceSignal,
     FactCheckReport,
     FindingStatus,
-    InvestigationPlan,
     SourceEvidence,
     SourceGrounding,
     StopReason,
     VeracityVerdict,
-    VerificationCheck,
 )
 from facticli.core.retrieval import RetrievalSummary
 from facticli.core.usage import UsageSummary
@@ -31,22 +29,22 @@ from facticli.eval.label_metrics import compute_consistency_metrics
 
 class StageAssignmentTests(unittest.TestCase):
     def test_parse_stage_assignments(self):
-        models = parse_stage_assignments(["research=gpt-5-mini", "JUDGE=gpt-5.4"], option_name="--stage-model")
-        self.assertEqual(models, {"research": "gpt-5-mini", "judge": "gpt-5.4"})
-        efforts = parse_stage_assignments(["plan=HIGH"], allowed_values=("low", "medium", "high"), option_name="--stage-effort")
-        self.assertEqual(efforts, {"plan": "high"})
+        models = parse_stage_assignments(["gather=gpt-5-mini", "JUDGE=gpt-5.4"], option_name="--stage-model")
+        self.assertEqual(models, {"gather": "gpt-5-mini", "judge": "gpt-5.4"})
+        efforts = parse_stage_assignments(["gather=HIGH"], allowed_values=("low", "medium", "high"), option_name="--stage-effort")
+        self.assertEqual(efforts, {"gather": "high"})
         self.assertEqual(parse_stage_assignments(None, option_name="x"), {})
-        for bad in (["nope=x"], ["research"], ["research="]):
+        for bad in (["nope=x"], ["gather"], ["gather="]):
             with self.assertRaises(ValueError):
                 parse_stage_assignments(bad, option_name="--stage-model")
         with self.assertRaises(ValueError):
-            parse_stage_assignments(["plan=extreme"], allowed_values=("low",), option_name="--stage-effort")
+            parse_stage_assignments(["gather=extreme"], allowed_values=("low",), option_name="--stage-effort")
 
     def test_config_routing_helpers(self):
-        config = FactCheckRuntimeConfig(stage_models={"judge": "big"}, stage_efforts={"research": "low"})
+        config = FactCheckRuntimeConfig(stage_models={"judge": "big"}, stage_efforts={"gather": "low"})
         self.assertEqual(config.model_for("judge", "default"), "big")
-        self.assertEqual(config.model_for("plan", "default"), "default")
-        self.assertEqual(config.effort_for("research"), "low")
+        self.assertEqual(config.model_for("gather", "default"), "default")
+        self.assertEqual(config.effort_for("gather"), "low")
         self.assertIsNone(config.effort_for("judge"))
 
 
@@ -66,7 +64,7 @@ class SkillsCommandTests(unittest.TestCase):
         parser = build_parser()
         args = parser.parse_args(
             [
-                "check", "claim", "--stage-model", "judge=x", "--stage-effort", "research=low", "--block-fact-checkers",
+                "check", "claim", "--stage-model", "judge=x", "--stage-effort", "gather=low", "--block-fact-checkers",
                 "--blocked-domain", "a.b", "--show-usage", "--model-retries", "1", "--artifacts-dir", "/tmp/x",
             ]
         )
@@ -83,23 +81,19 @@ def _artifact(claim_id: str, verdict: VeracityVerdict, urls: list[str], *, claim
         aspect_id="a", question="q", signal=EvidenceSignal.SUPPORTS, summary="s", confidence=0.8, sources=sources,
         status=FindingStatus.FAILED if failed else FindingStatus.COMPLETED,
     )
-    check = VerificationCheck(aspect_id="a", question="q", rationale="r", search_queries=["q"])
     report = FactCheckReport(claim="c", verdict=verdict, verdict_confidence=0.8, justification="j", findings=[finding], sources=sources)
-    artifacts = RunArtifacts(
+    return RunArtifacts(
         claim="c", normalized_claim="c", claim_id=claim_id,
         constraints=ResearchConstraints(claim_id=claim_id, claim_date=claim_date),
-        plan_normalized=InvestigationPlan(claim="c", checks=[check]),
-        research_checks=[
-            ResearchCheckArtifact(
-                check=check, attempts=1, finding=finding,
-                removed_sources=[SourceEvidence(title="fc", url="https://www.politifact.com/x", snippet="s")] * removed,
-            )
-        ],
+        gather=GatherArtifact(
+            attempts=1,
+            findings=[finding],
+            removed_sources=[SourceEvidence(title="fc", url="https://www.politifact.com/x", snippet="s")] * removed,
+        ),
         report_final=report,
         usage_summary=UsageSummary(total_tokens=1000, input_tokens=800, cached_input_tokens=400, cache_hit_rate=0.5),
         duration_seconds=3.0,
     )
-    return artifacts
 
 
 class ArtifactsAuditTests(unittest.TestCase):
@@ -126,7 +120,6 @@ class ArtifactsAuditTests(unittest.TestCase):
         self.assertEqual(summary["accuracy_split"]["leaked"]["n"], 2)
         self.assertEqual(summary["accuracy_split"]["leaked"]["accuracy"], 0.5)
         self.assertEqual(summary["mean_cache_hit_rate"], 0.5)
-        # Artifacts written before the retrieval journal existed carry no provenance.
         self.assertEqual(summary["grounding_counts"], {})
 
     def test_audit_reports_provenance_limits_and_wasted_tokens(self):
@@ -134,7 +127,7 @@ class ArtifactsAuditTests(unittest.TestCase):
         levels = [SourceGrounding.QUOTE_MATCHED, SourceGrounding.URL_MATCHED, SourceGrounding.UNMATCHED]
         for source, level in zip(run.report_final.sources, levels):
             source.grounding = level
-        run.research_checks[0].finding.stop_reason = StopReason.TURN_LIMIT
+        run.gather.findings[0].stop_reason = StopReason.TURN_LIMIT
         run.usage_summary = UsageSummary(total_tokens=1000, failed_attempt_tokens=250)
         run.retrieval_summary = RetrievalSummary(searches=5, cache_hits=2)
         run.unresolved_citations = [4]
@@ -174,7 +167,7 @@ class ConsistencyMetricTests(unittest.TestCase):
         ]
         metrics = compute_consistency_metrics(gold, runs)
         self.assertEqual(metrics["k"], 3)
-        self.assertEqual(metrics["pass_hat_k"], 0.25)  # only claim 0 right everywhere
+        self.assertEqual(metrics["pass_hat_k"], 0.25)
         self.assertEqual(metrics["pass_at_k"], 1.0)
         self.assertEqual(metrics["agreement_rate"], 0.25)
         self.assertEqual(metrics["majority_vote_accuracy"], 0.75)

@@ -27,7 +27,7 @@ def _source_tag(source: SourceEvidence) -> str:
     return f" ({', '.join(tags)})" if tags else ""
 
 
-def format_run_text(run: FactCheckRun, show_plan: bool = False, show_usage: bool = False) -> str:
+def format_run_text(run: FactCheckRun, show_usage: bool = False) -> str:
     report = run.report
 
     lines: list[str] = []
@@ -58,17 +58,6 @@ def format_run_text(run: FactCheckRun, show_plan: bool = False, show_usage: bool
         lines.append("Evidence Gaps")
         for gap in report.evidence_gaps:
             lines.append(f"  - {gap}")
-
-    if show_plan:
-        lines.append("")
-        lines.append("Plan")
-        for check in run.plan.checks:
-            lines.append(f"  - [{check.aspect_id}] {check.question}")
-            lines.append(f"    rationale: {check.rationale}")
-            if check.search_queries:
-                lines.append(f"    queries: {', '.join(check.search_queries)}")
-            if check.acceptance_criteria:
-                lines.append(f"    done when: {'; '.join(check.acceptance_criteria)}")
 
     lines.append("")
     lines.append("Findings")

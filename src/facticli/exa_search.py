@@ -13,31 +13,36 @@ from facticli.core.constraints import get_constraints, is_blocked_url
 from facticli.core.errors import SearchAuthError
 from facticli.core.retrieval import RetrievalRecord, get_journal, refuse_search_over_cap, search_error_result
 from facticli.core.search_cache import SearchCache
+from facticli.core.source_quality import classify_source_tier
 from facticli.core.truncation import UNTRUSTED_CONTENT_NOTICE, clean_result_text, truncate_search_results
 
-DEFAULT_MAX_CHARS_PER_FIELD = 1500
-DEFAULT_MAX_TOTAL_CHARS = 12000
-DEFAULT_RESULT_COUNT = 5
+DEFAULT_MAX_CHARS_PER_FIELD = 4000
+DEFAULT_MAX_TOTAL_CHARS = 24000
+DEFAULT_RESULT_COUNT = 6
 EXA_SEARCH_URL = "https://api.exa.ai/search"
 EXA_CONTENTS_URL = "https://api.exa.ai/contents"
 PROVIDER = "exa"
 # "fast" answered in about 0.2 s against about 5 s for "auto" at the same price
 # (one probe, 2026-11-19) and led the OpenBenchmarks company-news board.
 SEARCH_TYPE = "fast"
-HIGHLIGHT_SENTENCES = 3
+# Query-focused highlights up to 4000 chars per result cost the same ($0.007/search)
+# as 3-sentence snippets while keeping surrounding context, tables, and caveats.
+HIGHLIGHT_MAX_CHARS = 4000
 
 _RATE_LIMIT_RETRIES = 2
 
 
 def normalize_exa_results(payload: dict[str, Any]) -> list[dict[str, Any]]:
-    """Reduce an Exa response to the fields the researcher needs."""
+    """Reduce an Exa response to the fields the gatherer needs, with authority tier attached."""
     normalized: list[dict[str, Any]] = []
     for item in payload.get("results", []) or []:
         highlights = [clean_result_text(str(text)) for text in (item.get("highlights") or []) if text]
+        url = str(item.get("url") or "")
         normalized.append(
             {
                 "title": clean_result_text(str(item.get("title") or "")),
-                "url": str(item.get("url") or ""),
+                "url": url,
+                "tier": classify_source_tier(url).value if url else None,
                 "published": item.get("publishedDate"),
                 "author": item.get("author"),
                 "snippet": "\n...\n".join(highlights),
@@ -117,7 +122,7 @@ async def run_exa_web_search(
         "query": query,
         "numResults": safe_count,
         "type": SEARCH_TYPE,
-        "contents": {"highlights": {"numSentences": HIGHLIGHT_SENTENCES}},
+        "contents": {"highlights": {"maxCharacters": HIGHLIGHT_MAX_CHARS}},
     }
     bare_domains = sorted({entry for entry in blocked_domains if "/" not in entry})
     if bare_domains:

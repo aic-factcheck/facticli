@@ -34,8 +34,6 @@ class LiveSmokeTests(unittest.TestCase):
             os.getenv("OPENAI_API_MODEL", "gpt-5.4"),
             "--max-checks",
             "2",
-            "--parallel",
-            "2",
             "--json",
             "The Eiffel Tower was built in 1889.",
         ]

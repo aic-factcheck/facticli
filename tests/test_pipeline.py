@@ -12,7 +12,7 @@ import httpx
 import openai
 
 from facticli.config import ClaimExtractionRuntimeConfig, FactCheckRuntimeConfig
-from facticli.core.artifacts import ResearchCheckArtifact, RunArtifacts
+from facticli.core.artifacts import GatherArtifact, RunArtifacts
 from facticli.core.constraints import (
     ResearchConstraints,
     activate_constraints,
@@ -29,19 +29,17 @@ from facticli.core.contracts import (
     CheckworthyClaim,
     ClaimExtractionResult,
     EvidenceSignal,
-    FactCheckReport,
     FindingStatus,
-    InvestigationPlan,
+    GatheredEvidence,
     SourceEvidence,
     SourceGrounding,
     SourceTier,
     VeracityVerdict,
-    VerificationCheck,
+    VerdictSynthesis,
 )
 from facticli.core.retrieval import RetrievalRecord, get_journal
 from facticli.core.usage import activate_usage_log, apply_usage, deactivate_usage_log, summarize_usage, track_usage
 from facticli.llm import Endpoint
-from facticli.payloads import index_sources
 from facticli.pipeline import (
     ClaimExtractor,
     FactChecker,
@@ -51,14 +49,6 @@ from facticli.pipeline import (
     merge_sources,
     save_artifacts,
 )
-
-
-def _check(aspect_id: str) -> VerificationCheck:
-    return VerificationCheck(aspect_id=aspect_id, question=f"Q {aspect_id}", rationale="r", search_queries=["q"])
-
-
-def _plan(*aspect_ids: str) -> InvestigationPlan:
-    return InvestigationPlan(claim="claim", checks=[_check(aspect_id) for aspect_id in aspect_ids])
 
 
 def _finding(aspect_id: str, urls: list[str] | None = None, signal: EvidenceSignal = EvidenceSignal.SUPPORTS) -> AspectFinding:
@@ -72,9 +62,15 @@ def _finding(aspect_id: str, urls: list[str] | None = None, signal: EvidenceSign
     )
 
 
-def _report(**overrides) -> FactCheckReport:
-    fields = dict(claim="x", verdict=VeracityVerdict.SUPPORTED, verdict_confidence=0.8, justification="j [S1]", counter_argument="c")
-    return FactCheckReport(**{**fields, **overrides})
+def _gathered(urls: list[str] | None = None, gaps: list[str] | None = None) -> GatheredEvidence:
+    urls = urls if urls is not None else ["https://www.reuters.com/world/x", "https://x.com/u/1"]
+    finding = _finding("aspect_1", urls)
+    return GatheredEvidence(findings=[finding], sources=finding.sources, evidence_gaps=gaps or [])
+
+
+def _synthesis(**overrides) -> VerdictSynthesis:
+    fields = dict(verdict=VeracityVerdict.SUPPORTED, verdict_confidence=0.8, justification="j [S1]", counter_argument="c")
+    return VerdictSynthesis(**{**fields, **overrides})
 
 
 class _Stage:
@@ -94,76 +90,34 @@ class _Stage:
         return result, False
 
 
-class _Researcher(_Stage):
-    def __init__(self, *, fail: set[str] | None = None, error: Exception | None = None) -> None:
-        self.fail = fail or set()
-        self.error = error or RuntimeError("boom")
-        self.calls: list[str] = []
-        super().__init__(self._respond)
-
-    def _respond(self, payload: dict) -> AspectFinding:
-        aspect_id = payload["check"]["aspect_id"]
-        self.calls.append(aspect_id)
-        if aspect_id in self.fail:
-            raise self.error
-        return _finding(aspect_id, ["https://www.reuters.com/world/x", "https://x.com/u/1"])
-
-
-def _checker(*, planner=None, researcher=None, judge=None, retries: int = 1, parallel: int = 2, **config) -> FactChecker:
+def _checker(*, gatherer=None, judge=None, retries: int = 1, **config) -> FactChecker:
     return FactChecker(
-        FactCheckRuntimeConfig(
-            max_parallel_research=parallel, research_timeout_seconds=0, research_retry_attempts=retries, **config
-        ),
-        planner=planner or _Stage(lambda payload: _plan("a")),
-        researcher=researcher or _Researcher(),
-        judge=judge or _Stage(lambda payload: _report()),
+        FactCheckRuntimeConfig(research_timeout_seconds=0, research_retry_attempts=retries, **config),
+        gatherer=gatherer or _Stage(lambda payload: _gathered()),
+        judge=judge or _Stage(lambda payload: _synthesis()),
     )
 
 
-async def _research(checker: FactChecker, plan: InvestigationPlan, artifacts: RunArtifacts, lines: list[str] | None = None):
-    say = lines.append if lines is not None else (lambda _line: None)
-    return await checker._research("c", plan, artifacts, say)
-
-
 class PipelineRunTests(unittest.IsolatedAsyncioTestCase):
-    async def test_full_run_plans_researches_judges_and_reports_progress(self):
-        planner = _Stage(
-            lambda payload: InvestigationPlan(
-                claim="ignored",
-                checks=[
-                    VerificationCheck(
-                        aspect_id="Timeline 1",
-                        question="  Was it completed in 1889? ",
-                        rationale="  date  ",
-                        search_queries=["", "Eiffel Tower 1889", "eiffel tower 1889"],
-                    ),
-                    VerificationCheck(aspect_id="timeline_1", question="For the World's Fair?", rationale="e"),
-                ],
-            )
-        )
-        researcher = _Researcher()
+    async def test_full_run_gathers_judges_and_reports_progress(self):
+        gatherer = _Stage(lambda payload: _gathered(gaps=["missing archive"]))
+        judge = _Stage(lambda payload: _synthesis(key_points=["Point [S1]"]))
         lines: list[str] = []
-        checker = _checker(planner=planner, researcher=researcher, max_checks=3)
+        checker = _checker(gatherer=gatherer, judge=judge, max_checks=3)
         run = await checker.check_claim("  Eiffel claim  ", progress=lines.append, claim_date="25-8-2020")
 
-        self.assertEqual([check.aspect_id for check in run.plan.checks], ["timeline_1", "timeline_1_2"])
-        self.assertEqual(run.plan.checks[0].question, "Was it completed in 1889?")
-        self.assertIn("Eiffel claim", run.plan.checks[0].search_queries)
-        self.assertEqual(planner.payloads[0]["requirements"]["max_checks"], 3)
-        self.assertNotIn("reference_date", planner.payloads[0])
-        self.assertEqual(researcher.payloads[0]["reference_date"], "2020-08-25")
+        self.assertEqual(gatherer.payloads[0]["requirements"]["max_aspects"], 3)
+        self.assertEqual(gatherer.payloads[0]["reference_date"], "2020-08-25")
+        self.assertEqual(judge.payloads[0]["reference_date"], "2020-08-25")
+        self.assertEqual(judge.payloads[0]["investigation_gaps"], ["missing archive"])
         self.assertEqual(run.claim, "Eiffel claim")
         self.assertEqual(run.report.claim, "Eiffel claim")
+        self.assertEqual([s.tier for s in run.report.sources], [SourceTier.NEWS, SourceTier.USER_GENERATED])
         self.assertEqual(lines[0], "[progress] Starting fact-check: Eiffel claim")
-        self.assertIn("[progress] Plan ready with 2 check(s):", lines)
+        self.assertIn("[progress] Gathering evidence...", lines)
         self.assertEqual(lines[-1], "[progress] Fact-check run completed.")
         self.assertIsNotNone(run.artifacts.usage_summary)
-        self.assertIsNone(get_journal())  # the journal does not outlive the run
-
-    async def test_an_empty_plan_falls_back_to_one_direct_check(self):
-        checker = _checker(planner=_Stage(lambda payload: InvestigationPlan(claim="c", checks=[])))
-        run = await checker.check_claim("The claim.")
-        self.assertEqual([check.aspect_id for check in run.plan.checks], ["claim_direct_check"])
+        self.assertIsNone(get_journal())
 
     async def test_the_claim_is_evaluated_as_of_its_date_or_else_today(self):
         checker = _checker()
@@ -192,172 +146,112 @@ class PipelineRunTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(run.artifacts.stage_efforts, {"judge": "high"})
 
 
-class ResearchTests(unittest.IsolatedAsyncioTestCase):
-    async def test_sources_get_tiers_and_failures_carry_status(self):
-        researcher = _Researcher(fail={"b"})
-        artifacts = RunArtifacts(claim="c", normalized_claim="c")
-        lines: list[str] = []
-        findings = await _research(_checker(researcher=researcher), _plan("a", "b"), artifacts, lines)
+class GatherTests(unittest.IsolatedAsyncioTestCase):
+    async def test_failed_gather_retries_and_notifies_judge(self):
+        calls = 0
 
-        good, bad = findings
-        self.assertEqual([s.tier for s in good.sources], [SourceTier.NEWS, SourceTier.USER_GENERATED])
-        self.assertEqual((bad.status, bad.signal, bad.is_observation), (FindingStatus.FAILED, EvidenceSignal.INSUFFICIENT, False))
-        self.assertTrue(bad.failure_reason.startswith("unknown: RuntimeError"))
-        self.assertIn("[progress] [b] failed: unknown: RuntimeError: boom", lines)
-        self.assertEqual(researcher.calls.count("b"), 2)
-        bad_artifact = artifacts.research_checks[1]
-        self.assertEqual((bad_artifact.attempts, bad_artifact.error_kinds), (2, ["unknown", "unknown"]))
+        def fail(_payload):
+            nonlocal calls
+            calls += 1
+            raise RuntimeError("boom")
+
+        judge = _Stage(lambda payload: _synthesis(verdict=VeracityVerdict.NOT_ENOUGH_EVIDENCE))
+        run = await _checker(gatherer=_Stage(fail), judge=judge, retries=1).check_claim("c")
+        self.assertEqual(calls, 2)
+        self.assertEqual(run.findings[0].status, FindingStatus.FAILED)
+        self.assertEqual(run.artifacts.gather.error_kinds, ["unknown", "unknown"])
+        self.assertIn("gather_failed_notice", judge.payloads[0])
 
     async def test_non_retryable_errors_stop_retrying(self):
         response = httpx.Response(400, request=httpx.Request("GET", "https://api"))
-        researcher = _Researcher(fail={"a"}, error=openai.BadRequestError("unsupported value", response=response, body=None))
-        artifacts = RunArtifacts(claim="c", normalized_claim="c")
-        findings = await _research(_checker(researcher=researcher, retries=3, parallel=1), _plan("a"), artifacts)
-        self.assertTrue(findings[0].failure_reason.startswith("bad_request: BadRequestError"))
-        self.assertEqual(researcher.calls, ["a"])
-        self.assertEqual(artifacts.research_checks[0].error_kinds, ["bad_request"])
+        calls = 0
 
-    async def test_a_fatal_error_aborts_the_run_and_cancels_sibling_checks(self):
-        cancelled: list[str] = []
+        def bad(_payload):
+            nonlocal calls
+            calls += 1
+            raise openai.BadRequestError("unsupported value", response=response, body=None)
 
-        async def dead_key(payload: dict):
-            aspect_id = payload["check"]["aspect_id"]
-            if aspect_id == "a":
-                response = httpx.Response(401, request=httpx.Request("GET", "https://api"))
-                raise openai.AuthenticationError("denied", response=response, body=None)
-            try:
-                await asyncio.sleep(30)
-            except asyncio.CancelledError:
-                cancelled.append(aspect_id)
-                raise
-            return _finding(aspect_id)
+        run = await _checker(gatherer=_Stage(bad), retries=3).check_claim("c")
+        self.assertEqual(calls, 1)
+        self.assertEqual(run.artifacts.gather.error_kinds, ["bad_request"])
 
-        artifacts = RunArtifacts(claim="c", normalized_claim="c")
-        checker = _checker(researcher=_Stage(dead_key), retries=3, parallel=3)
+    async def test_a_fatal_error_aborts_the_run(self):
+        response = httpx.Response(401, request=httpx.Request("GET", "https://api"))
+        calls = 0
+
+        def dead_key(_payload):
+            nonlocal calls
+            calls += 1
+            raise openai.AuthenticationError("denied", response=response, body=None)
+
         with self.assertRaises(openai.AuthenticationError):
-            await _research(checker, _plan("a", "b", "c"), artifacts)
-        # Every later request would fail the same way: no retry, and nobody keeps spending.
-        self.assertEqual(artifacts.research_checks[0].attempts, 1)
-        self.assertEqual(sorted(cancelled), ["b", "c"])
+            await _checker(gatherer=_Stage(dead_key), retries=3).check_claim("c")
+        self.assertEqual(calls, 1)
 
-    async def test_a_slow_check_times_out_into_a_failed_finding(self):
-        async def slow(payload: dict):
+    async def test_a_slow_gather_times_out_into_a_failed_finding(self):
+        async def slow(_payload):
             await asyncio.sleep(5)
 
-        checker = _checker(researcher=_Stage(slow), retries=0)
+        checker = _checker(gatherer=_Stage(slow), retries=0)
         checker.config = FactCheckRuntimeConfig(research_timeout_seconds=0.05, research_retry_attempts=0)
-        artifacts = RunArtifacts(claim="c", normalized_claim="c")
-        (finding,) = await _research(checker, _plan("a"), artifacts)
-        self.assertEqual(finding.status, FindingStatus.FAILED)
-        self.assertEqual(artifacts.research_checks[0].error_kinds, ["timeout"])
+        run = await checker.check_claim("c")
+        self.assertEqual(run.findings[0].status, FindingStatus.FAILED)
+        self.assertEqual(run.artifacts.gather.error_kinds, ["timeout"])
 
-    async def test_a_researcher_that_does_not_journal_leaves_sources_unassessed(self):
-        artifacts = RunArtifacts(claim="c", normalized_claim="c")
-        findings = await _research(_checker(retries=0), _plan("a"), artifacts)
-        self.assertTrue(all(source.grounding is None for source in findings[0].sources))
-        self.assertEqual(artifacts.research_checks[0].retrieval, [])
-
-    async def test_journaled_results_ground_the_citations_under_the_search_cap(self):
+    async def test_journaled_results_ground_citations_and_pass_full_text_to_judge(self):
         quote = "The council approved the budget on Monday evening."
+        full_text = quote + " Additional context about the 2020 fiscal year."
         caps: list[int | None] = []
 
-        def journaling(payload: dict) -> AspectFinding:
+        def journaling(_payload: dict) -> GatheredEvidence:
             journal = get_journal()
             journal.complete = True
             caps.append(journal.search_cap)
-            journal.add(RetrievalRecord(provider="brave", query="q", urls=["https://www.bbc.com/news/1"]), [quote])
-            finding = _finding(payload["check"]["aspect_id"])
-            finding.sources = [
+            journal.add(RetrievalRecord(provider="brave", query="q", urls=["https://www.bbc.com/news/1"]), [full_text])
+            sources = [
                 SourceEvidence(title="bbc", url="https://www.bbc.com/news/1", snippet=quote),
                 SourceEvidence(title="made up", url="https://example.com/nope", snippet=quote),
             ]
-            return finding
+            finding = _finding("aspect_1")
+            finding.sources = sources
+            return GatheredEvidence(findings=[finding], sources=sources)
 
-        checker = _checker(researcher=_Stage(journaling), tool_call_budget=5)
-        artifacts = RunArtifacts(claim="c", normalized_claim="c")
-        (finding,) = await _research(checker, _plan("a"), artifacts)
-        self.assertEqual(caps, [10])  # twice the budget the researcher is told about
-        self.assertEqual([s.grounding for s in finding.sources], [SourceGrounding.QUOTE_MATCHED, SourceGrounding.UNMATCHED])
-        self.assertEqual(len(artifacts.research_checks[0].retrieval), 1)
+        judge = _Stage(lambda payload: _synthesis())
+        checker = _checker(gatherer=_Stage(journaling), judge=judge, tool_call_budget=5)
+        run = await checker.check_claim("c")
+        self.assertEqual(caps, [10])
+        self.assertEqual([s.grounding for s in run.report.sources], [SourceGrounding.QUOTE_MATCHED, SourceGrounding.UNMATCHED])
+        self.assertEqual(judge.payloads[0]["retrieved_sources"][0]["retrieved_text"], full_text)
+        self.assertEqual(judge.payloads[0]["retrieved_sources"][1].get("grounding"), "unmatched")
+        self.assertEqual(len(run.artifacts.gather.retrieval), 1)
 
     async def test_default_research_timeout_accommodates_slow_models(self):
         self.assertEqual(FactCheckRuntimeConfig().research_timeout_seconds, 600.0)
 
 
 class JudgeTests(unittest.IsolatedAsyncioTestCase):
-    async def _judge(self, report: FactCheckReport, findings: list[AspectFinding], plan: InvestigationPlan):
-        artifacts = RunArtifacts(claim="c", normalized_claim="c")
-        judged = await _checker(judge=_Stage(lambda payload: report))._judge("c", plan, findings, artifacts, lambda _line: None)
-        return judged, artifacts
-
-    async def test_harness_findings_are_authoritative_and_sources_tiered(self):
-        report = _report(
-            key_points=[" a ", "a", ""],
-            counter_argument="Could be refuted if ...",
-            evidence_gaps=["gap"],
-            # The model echoes findings without harness-only fields; they must not overwrite ours.
-            findings=[_finding("a"), _finding("b")],
-            sources=[SourceEvidence(title="extra", url="https://www.czso.cz/x", snippet="s")],
-        )
-        findings = [
-            _finding("a", ["https://www.reuters.com/world/x"]),
-            AspectFinding(
-                aspect_id="b", question="Q b", signal=EvidenceSignal.INSUFFICIENT, summary="failed", confidence=0.0,
-                status=FindingStatus.FAILED, failure_reason="timeout",
-            ),
-        ]
-        findings[0].sources[0].tier = SourceTier.NEWS
-        judged, artifacts = await self._judge(report, findings, _plan("a", "b"))
-
-        self.assertEqual(judged.findings[1].status, FindingStatus.FAILED)
-        self.assertEqual(judged.key_points, ["a"])
-        self.assertEqual(judged.claim, "c")
-        self.assertEqual([s.url for s in judged.sources], ["https://www.reuters.com/world/x", "https://www.czso.cz/x"])
-        self.assertEqual([s.tier for s in judged.sources], [SourceTier.NEWS, SourceTier.PRIMARY])
-        self.assertIsNotNone(artifacts.report_raw)
-        self.assertIs(artifacts.report_final, judged)
-
     async def test_cited_source_ids_must_exist_in_the_source_table(self):
-        report = _report(justification="Confirmed [S1][S2]. Also [S5].", key_points=["Point [S2]"], counter_argument="None [S9].")
-        findings = [_finding("a", ["https://www.reuters.com/x", "https://www.bbc.com/y"]), _finding("b", ["https://www.bbc.com/y"])]
-        _, artifacts = await self._judge(report, findings, _plan("a", "b"))
-        self.assertEqual(artifacts.unresolved_citations, [5, 9])  # the table has two rows
-
-    async def test_a_source_only_the_judge_lists_is_labelled_untraceable(self):
-        report = _report(
-            justification="Confirmed [S1][S2].",
-            sources=[
-                SourceEvidence(title="copied", url="https://www.reuters.com/x", snippet="s"),
-                SourceEvidence(title="miscopied", url="https://www.reuters.com/y", snippet="s"),
-            ],
+        judge = _Stage(
+            lambda payload: _synthesis(
+                justification="Confirmed [S1][S2]. Also [S5].",
+                key_points=["Point [S2]"],
+                counter_argument="None [S9].",
+            )
         )
-        traced = _finding("a", ["https://www.reuters.com/x"])
-        traced.sources[0].grounding = SourceGrounding.QUOTE_MATCHED
-        judged, artifacts = await self._judge(report, [traced], _plan("a"))
-        self.assertEqual(
-            [(source.url, source.grounding) for source in judged.sources],
-            [("https://www.reuters.com/x", SourceGrounding.QUOTE_MATCHED), ("https://www.reuters.com/y", SourceGrounding.UNMATCHED)],
-        )
-        # The reader sees it as S2 with its label, so citing it is not a dangling id.
-        self.assertEqual(artifacts.unresolved_citations, [])
+        run = await _checker(
+            gatherer=_Stage(lambda payload: _gathered(["https://www.reuters.com/x", "https://www.bbc.com/y"])),
+            judge=judge,
+        ).check_claim("c")
+        self.assertEqual(run.artifacts.unresolved_citations, [5, 9])
 
-    def test_a_url_retrieved_by_any_check_counts_as_retrieved(self):
+    def test_merge_sources_prefers_traced_and_tiered_copy(self):
         url = "https://en.wikipedia.org/wiki/X"
-        from_memory = _finding("a", [url])
-        from_memory.sources[0].grounding = SourceGrounding.UNMATCHED
-        retrieved = _finding("b", [url])
-        retrieved.sources[0].grounding = SourceGrounding.QUOTE_MATCHED
-        for order in ([from_memory, retrieved], [retrieved, from_memory]):
-            self.assertEqual([source.grounding for source in merge_sources([], order)], [SourceGrounding.QUOTE_MATCHED])
-            self.assertNotIn("grounding", index_sources(order)[0][0])
-        self.assertEqual(index_sources([from_memory, from_memory])[0][0]["grounding"], "unmatched")
-
-    def test_merge_sources_prefers_tiered_copy(self):
-        tiered = SourceEvidence(title="t", url="https://a.org/x", snippet="s", tier=SourceTier.OTHER)
-        untiered = SourceEvidence(title="t", url="https://a.org/x/", snippet="s")
-        self.assertEqual(len(merge_sources([untiered], [_finding("a")])), 1)
-        finding = AspectFinding(aspect_id="a", question="q", signal=EvidenceSignal.SUPPORTS, summary="s", confidence=0.5, sources=[untiered])
-        self.assertEqual(merge_sources([tiered], [finding])[0].tier, SourceTier.OTHER)
+        unmatched = SourceEvidence(title="t", url=url, snippet="s", grounding=SourceGrounding.UNMATCHED)
+        traced = SourceEvidence(title="t", url=url + "/", snippet="s", grounding=SourceGrounding.QUOTE_MATCHED, tier=SourceTier.REFERENCE)
+        finding = AspectFinding(aspect_id="a", question="q", signal=EvidenceSignal.SUPPORTS, summary="s", confidence=0.5, sources=[traced])
+        merged = merge_sources([unmatched], [finding])
+        self.assertEqual(len(merged), 1)
+        self.assertEqual((merged[0].grounding, merged[0].tier), (SourceGrounding.QUOTE_MATCHED, SourceTier.REFERENCE))
 
 
 class ClaimExtractionTests(unittest.IsolatedAsyncioTestCase):
@@ -402,14 +296,14 @@ class BuildTests(unittest.TestCase):
         )
         resolve.assert_called_once_with(requested_model="m", base_url=None)
         configure.assert_called_once_with(self.ENDPOINT, max_retries=5)
-        self.assertEqual(checker.stage_models, {"plan": "default-model", "research": "default-model", "judge": "big"})
+        self.assertEqual(checker.stage_models, {"gather": "default-model", "judge": "big"})
         self.assertEqual(checker.judge.model_label, "big")
-        research_agent = checker.researcher._agent
-        self.assertEqual([tool.name for tool in research_agent.tools], ["exa_web_search"])
-        self.assertEqual(research_agent.model_settings.extra_args, {"service_tier": "flex"})
-        self.assertEqual(checker.planner._agent.tools, [])
+        gather_agent = checker.gatherer._agent
+        self.assertEqual([tool.name for tool in gather_agent.tools], ["exa_web_search"])
+        self.assertEqual(gather_agent.model_settings.extra_args, {"service_tier": "flex"})
+        self.assertEqual(checker.judge._agent.tools, [])
 
-    def test_researcher_plans_for_the_budget_and_the_tools_stop_at_twice_that(self):
+    def test_gatherer_plans_for_the_budget_and_the_tools_stop_at_twice_that(self):
         with tempfile.TemporaryDirectory() as tmp:
             with patch("facticli.pipeline.build_search_tools", wraps=__import__("facticli.llm").llm.build_search_tools) as tools:
                 checker, _, _ = self._build(
@@ -440,7 +334,7 @@ class ConstraintTests(unittest.TestCase):
         self.assertEqual(parse_date_loose("31-10-2020").isoformat(), "2020-10-31")
         self.assertIsNone(parse_date_loose("October 2020"))
         self.assertIsNone(parse_date_loose(None))
-        self.assertIsNone(parse_date_loose("25-8-20"))  # not the year 20
+        self.assertIsNone(parse_date_loose("25-8-20"))
 
     def test_normalize_claim_date(self):
         self.assertEqual(normalize_claim_date("25-8-2020"), "2020-08-25")
@@ -461,9 +355,9 @@ class ConstraintTests(unittest.TestCase):
             "https://snopes.com./fact-check/x",
             "https://web.archive.org/web/20200101000000/https://www.snopes.com/fact-check/x",
             "https://web.archive.org/web/20200101id_/http://reuters.com/fact-check/abc",
-            "https://web.archive.org/web/https://snopes.com/x",  # no timestamp
-            "https://web.archive.org:443/web/2/https%3A%2F%2Fsnopes.com%2Fx",  # port, short timestamp, encoded
-            "https://web.archive.org/web/2020/https://web.archive.org/web/2019/https://snopes.com/x",  # wrapped twice
+            "https://web.archive.org/web/https://snopes.com/x",
+            "https://web.archive.org:443/web/2/https%3A%2F%2Fsnopes.com%2Fx",
+            "https://web.archive.org/web/2020/https://web.archive.org/web/2019/https://snopes.com/x",
         ):
             self.assertTrue(is_blocked_url(url, blocked), url)
         self.assertFalse(is_blocked_url("https://web.archive.org/web/20200101000000/https://www.reuters.com/world/x", blocked))
@@ -487,7 +381,7 @@ class SourceFilterTests(unittest.TestCase):
     def test_filter_removes_blocked_and_late_sources_and_records_them(self):
         token = activate_constraints(ResearchConstraints(claim_date="2020-10-31", blocked_domains=["politifact.com"]))
         try:
-            artifact = ResearchCheckArtifact(check=_check("check_1"))
+            artifact = GatherArtifact()
             finding = self._finding(
                 [
                     ("https://example.com/a", "2020-01-01"),
@@ -501,10 +395,10 @@ class SourceFilterTests(unittest.TestCase):
         self.assertEqual([source.url for source in filtered.sources], ["https://example.com/a"])
         self.assertEqual(len(artifact.removed_sources), 2)
         self.assertTrue(any("removed by retrieval constraints" in c for c in filtered.caveats))
-        self.assertEqual(len(finding.sources), 3)  # the raw finding is untouched for auditability
+        self.assertEqual(len(finding.sources), 3)
 
     def test_filter_is_noop_without_active_constraints(self):
-        artifact = ResearchCheckArtifact(check=_check("check_1"))
+        artifact = GatherArtifact()
         filtered = apply_source_constraints(self._finding([("https://politifact.com/b", None)]), artifact)
         self.assertEqual(len(filtered.sources), 1)
         self.assertEqual(artifact.removed_sources, [])
@@ -514,19 +408,19 @@ class UsageAndArtifactTests(unittest.TestCase):
     def test_record_and_summarize_usage(self):
         log, token = activate_usage_log()
         try:
-            with track_usage(stage="plan", model="m") as event:
+            with track_usage(stage="gather", model="m") as event:
                 apply_usage(event, SimpleNamespace(requests=1, input_tokens=100, output_tokens=20, total_tokens=120))
-            with track_usage(stage="research", model="m") as event:
+            with track_usage(stage="judge", model="m") as event:
                 apply_usage(event, SimpleNamespace(requests=2, input_tokens=300, output_tokens=50, total_tokens=350))
         finally:
             deactivate_usage_log(token)
         summary = summarize_usage(log.events)
         self.assertEqual((summary.requests, summary.total_tokens), (3, 470))
-        self.assertEqual(summary.per_stage["plan"]["calls"], 1)
-        self.assertEqual(summary.per_stage["research"]["input_tokens"], 300)
+        self.assertEqual(summary.per_stage["gather"]["calls"], 1)
+        self.assertEqual(summary.per_stage["judge"]["input_tokens"], 300)
 
     def test_tracking_outside_an_active_log_is_a_noop(self):
-        with track_usage(stage="plan", model="m") as event:
+        with track_usage(stage="gather", model="m") as event:
             self.assertIsNone(event)
 
     def test_save_writes_one_json_file_per_run(self):

@@ -338,13 +338,11 @@ async def _run_batch(
         run_info["verdict"] = run.report.verdict.value
         run_info["verdict_confidence"] = run.report.verdict_confidence
         run_info["failed_checks"] = sum(
-            1 for check in artifacts.research_checks if check.finding is not None and not check.finding.is_observation
+            1 for finding in artifacts.gather.findings if not finding.is_observation
         )
-        run_info["removed_source_count"] = sum(
-            len(check.removed_sources) for check in artifacts.research_checks
-        )
+        run_info["removed_source_count"] = len(artifacts.gather.removed_sources)
         run_info["cut_short_checks"] = sum(
-            1 for check in artifacts.research_checks if check.finding is not None and check.finding.stop_reason
+            1 for finding in artifacts.gather.findings if finding.stop_reason
         )
         run_info["grounding"] = summarize_grounding(run.report.sources)
         row = build_submission_row(
@@ -546,7 +544,6 @@ async def _run(args: argparse.Namespace) -> int:
             "tool_call_budget": args.tool_call_budget,
             "search_cache_dir": args.search_cache_dir,
             "max_checks": args.max_checks,
-            "parallel_research": args.parallel,
             "parallel_claims": args.parallel_claims,
             "block_fact_checkers": args.block_fact_checkers,
             "blocked_domains": args.blocked_domains or [],

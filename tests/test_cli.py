@@ -16,7 +16,6 @@ from facticli.core.contracts import (
     CheckworthyClaim,
     ClaimExtractionResult,
     FactCheckReport,
-    InvestigationPlan,
     SourceEvidence,
     VeracityVerdict,
 )
@@ -56,7 +55,7 @@ class CLITests(unittest.IsolatedAsyncioTestCase):
 
     async def test_check_command_rejects_missing_openai_api_key(self):
         args = build_parser().parse_args(
-            ["check", "Some claim", "--model", "gpt-5.4", "--parallel", "2", "--search-provider", "openai"]
+            ["check", "Some claim", "--model", "gpt-5.4", "--search-provider", "openai"]
         )
 
         with patch.dict("os.environ", {}, clear=True):
@@ -86,11 +85,6 @@ class CLITests(unittest.IsolatedAsyncioTestCase):
     async def test_check_command_json_with_artifacts(self):
         fake_run = FactCheckRun(
             claim="The first iPhone was released in 2007.",
-            plan=InvestigationPlan(
-                claim="The first iPhone was released in 2007.",
-                checks=[],
-                assumptions=[],
-            ),
             findings=[],
             report=FactCheckReport(
                 claim="The first iPhone was released in 2007.",
@@ -118,7 +112,7 @@ class CLITests(unittest.IsolatedAsyncioTestCase):
 
         args = build_parser().parse_args(
             [
-                "check", "The first iPhone was released in 2007.", "--model", "gpt-5.4", "--parallel", "2",
+                "check", "The first iPhone was released in 2007.", "--model", "gpt-5.4",
                 "--search-provider", "openai", "--json", "--include-artifacts",
             ]
         )
@@ -134,7 +128,6 @@ class CLITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(code, 0)
         payload = json.loads(output.getvalue())
         self.assertIn("report", payload)
-        self.assertIn("plan", payload)
         self.assertIn("findings", payload)
         self.assertIn("artifacts", payload)
 
@@ -166,7 +159,7 @@ class CLITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((defaults.tool_call_budget, defaults.search_cache_dir), (8, None))
 
     def test_removed_flags_are_gone(self):
-        for flag in ("--strategy", "--feedback-rounds", "--token-budget", "--retry-budget", "--verify-sources"):
+        for flag in ("--strategy", "--feedback-rounds", "--token-budget", "--retry-budget", "--verify-sources", "--parallel", "--show-plan"):
             with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 build_parser().parse_args(["check", "claim", flag, "1"])
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
@@ -175,7 +168,6 @@ class CLITests(unittest.IsolatedAsyncioTestCase):
     async def test_check_command_streams_progress_to_stderr(self):
         fake_run = FactCheckRun(
             claim="The Eiffel Tower was built in 1889.",
-            plan=InvestigationPlan(claim="The Eiffel Tower was built in 1889.", checks=[], assumptions=[]),
             findings=[],
             report=FactCheckReport(
                 claim="The Eiffel Tower was built in 1889.",
@@ -195,13 +187,13 @@ class CLITests(unittest.IsolatedAsyncioTestCase):
         class _FakeService:
             async def check_claim(self, _claim: str, progress=None, images=()):
                 if progress is not None:
-                    progress("[progress] Plan ready with 1 check(s):")
-                    progress("  - [timeline_1] Was it completed in 1889?")
+                    progress("[progress] Gathering evidence...")
+                    progress("  - [timeline_1] supports | Completed in 1889.")
                 return fake_run
 
         args = build_parser().parse_args(
             [
-                "check", "The Eiffel Tower was built in 1889.", "--model", "gpt-5.4", "--parallel", "2",
+                "check", "The Eiffel Tower was built in 1889.", "--model", "gpt-5.4",
                 "--search-provider", "openai", "--stream-progress",
             ]
         )
@@ -216,8 +208,8 @@ class CLITests(unittest.IsolatedAsyncioTestCase):
                 code = await run_check_command(args)
 
         self.assertEqual(code, 0)
-        self.assertIn("[progress] Plan ready", stderr.getvalue())
-        self.assertIn("[timeline_1] Was it completed in 1889?", stderr.getvalue())
+        self.assertIn("[progress] Gathering evidence", stderr.getvalue())
+        self.assertIn("[timeline_1]", stderr.getvalue())
 
 
 class LoadExtractInputTextTests(unittest.TestCase):
