@@ -89,30 +89,7 @@
   },
   "tools": [],
   "settings": {
-   "temperature": null,
-   "top_p": null,
-   "frequency_penalty": null,
-   "presence_penalty": null,
-   "tool_choice": null,
-   "parallel_tool_calls": false,
-   "truncation": null,
-   "max_tokens": null,
-   "reasoning": null,
-   "verbosity": null,
-   "metadata": null,
-   "store": null,
-   "prompt_cache_retention": null,
-   "include_usage": null,
-   "response_include": null,
-   "top_logprobs": null,
-   "extra_query": null,
-   "extra_body": null,
-   "extra_headers": null,
-   "extra_args": null,
-   "context_management": null,
-   "prompt_cache_options": null,
-   "preserve_raw_usage": null,
-   "timeout": null
+   "parallel_tool_calls": false
   },
   "max_turns": 10,
   "model": "gold-model"
@@ -310,32 +287,10 @@
    }
   ],
   "settings": {
-   "temperature": null,
-   "top_p": null,
-   "frequency_penalty": null,
-   "presence_penalty": null,
-   "tool_choice": null,
    "parallel_tool_calls": true,
-   "truncation": null,
-   "max_tokens": null,
-   "reasoning": null,
-   "verbosity": null,
-   "metadata": null,
-   "store": null,
-   "prompt_cache_retention": null,
-   "include_usage": null,
-   "response_include": null,
-   "top_logprobs": null,
-   "extra_query": null,
-   "extra_body": null,
-   "extra_headers": null,
    "extra_args": {
     "service_tier": "flex"
-   },
-   "context_management": null,
-   "prompt_cache_options": null,
-   "preserve_raw_usage": null,
-   "timeout": null
+   }
   },
   "max_turns": 10,
   "model": "gold-model"
@@ -410,32 +365,13 @@
   },
   "tools": [],
   "settings": {
-   "temperature": null,
-   "top_p": null,
-   "frequency_penalty": null,
-   "presence_penalty": null,
-   "tool_choice": null,
    "parallel_tool_calls": false,
-   "truncation": null,
-   "max_tokens": null,
-   "reasoning": "Reasoning(context=None, effort='high', generate_summary=None, mode=None, summary=None)",
-   "verbosity": null,
-   "metadata": null,
-   "store": null,
-   "prompt_cache_retention": null,
-   "include_usage": null,
-   "response_include": null,
-   "top_logprobs": null,
-   "extra_query": null,
-   "extra_body": null,
-   "extra_headers": null,
+   "reasoning": {
+    "effort": "high"
+   },
    "extra_args": {
     "service_tier": "flex"
-   },
-   "context_management": null,
-   "prompt_cache_options": null,
-   "preserve_raw_usage": null,
-   "timeout": null
+   }
   },
   "max_turns": 10,
   "model": "gold-model"

@@ -67,13 +67,29 @@ EXTRACT = {
 }
 
 
+def _normalize_settings(model_settings: agents.ModelSettings) -> dict:
+    """Drop unset (None) fields and dump nested Pydantic models so SDK version bumps don't break pinning."""
+    raw = dataclasses.asdict(model_settings)
+    raw.pop("retry", None)
+
+    def _clean(value):
+        if hasattr(value, "model_dump"):
+            value = value.model_dump(exclude_none=True)
+        if isinstance(value, dict):
+            return {k: _clean(v) for k, v in value.items() if v is not None}
+        if isinstance(value, list):
+            return [_clean(v) for v in value]
+        return value
+
+    return _clean(raw)
+
+
 class ModelInputTests(unittest.TestCase):
     def test_model_inputs_match_the_measured_code(self):
         captures: list[dict] = []
 
         async def fake_run(agent, input, **kwargs):
-            settings = dataclasses.asdict(agent.model_settings)
-            settings.pop("retry", None)
+            settings = _normalize_settings(agent.model_settings)
             captures.append(
                 {
                     "agent": agent.name,
