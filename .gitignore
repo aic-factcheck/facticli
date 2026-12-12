@@ -223,3 +223,7 @@ kubeconfig*
 
 # AVerImaTeC data: fetched with scripts/fetch_averimatec.py, not distributed here
 data/averimatec/
+
+# Experiment runs, artifacts, logs, and scratch scripts (kept locally on disk)
+experiments/*
+!experiments/README.md
